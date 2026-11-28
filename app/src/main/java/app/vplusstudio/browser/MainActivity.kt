@@ -124,6 +124,13 @@ class MainActivity : Activity() {
         }
 
         if (prefs.remoteEnabled) relay.start() else onRelayState(RelayClient.State.OFF, "")
+        App.lastCrash(this)?.let { crash ->
+            AlertDialog.Builder(this)
+                .setTitle("האפליקציה נסגרה בפעם הקודמת בגלל שגיאה")
+                .setMessage("Claude יכול לקרוא את הפרטים (פקודת info). פרטים:\n\n" + crash.take(600))
+                .setPositiveButton("הבנתי", null)
+                .show()
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -251,10 +258,12 @@ class MainActivity : Activity() {
     }
 
     private fun updateTabCount() {
+        if (!::tabCount.isInitialized) return
         tabCount.text = tabs.size.toString()
     }
 
     private fun saveTabs() {
+        if (!::current.isInitialized) return
         prefs.tabUrls = tabs.map { it.url }.filter { it.startsWith("http") }
         prefs.tabIndex = tabs.filter { it.url.startsWith("http") }.indexOf(current).coerceAtLeast(0)
     }

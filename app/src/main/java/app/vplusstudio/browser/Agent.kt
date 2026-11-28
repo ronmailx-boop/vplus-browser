@@ -51,6 +51,8 @@ class Agent(private val a: MainActivity) {
             .put("sessionOpen", a.session.isOpen)
             .put("extension", a.extensionAttached)
             .put("pageScript", a.bridge.connected)
+            .put("tabCount", a.tabs.size)
+            .put("lastCrash", App.crashText(a).take(1500))
 
         "tabs" -> tabsInfo()
 
