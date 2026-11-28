@@ -113,8 +113,7 @@ class MainActivity : Activity() {
         findViewById<ImageButton>(R.id.btnReload).setOnClickListener { session.reload() }
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showMenu() }
         btnPause.setOnClickListener { togglePause() }
-        setupTextPinch()
-        applyTextScale(prefs.textScale, announce = false)
+        setupPinchOffer()
         urlBar.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
                 (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
@@ -180,68 +179,65 @@ class MainActivity : Activity() {
         return b.build()
     }
 
-    // ---- text size (two-finger pinch) ----
-
-    private var pinchScale = 1f
+    // ---- page zoom ----
 
     /**
-     * Two fingers on the page change the text size (100%..200%, steps of 10%) instead of zooming the page,
-     * so it also works on sites that block zoom. One finger still goes to the page as usual.
+     * Two fingers = the page's own pinch-zoom (temporary, live). After a pinch that changed the size,
+     * a bar offers to keep that size for every site ("display size" for the web, applied by a restart).
      */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun setupTextPinch() {
-        val detector = android.view.ScaleGestureDetector(this,
-            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
-                    pinchScale = prefs.textScale
-                    return true
-                }
-
-                override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
-                    pinchScale = (pinchScale * d.scaleFactor).coerceIn(1f, 2f)
-                    val stepped = Math.round(pinchScale * 10f) / 10f
-                    if (stepped != prefs.textScale) applyTextScale(stepped, announce = false)
-                    return true
-                }
-
-                override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
-                    applyTextScale(prefs.textScale, announce = true)
-                }
-            })
-        var pinching = false
-        gecko.setOnTouchListener { v, ev ->
-            detector.onTouchEvent(ev)
+    private fun setupPinchOffer() {
+        var multi = false
+        gecko.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
-                android.view.MotionEvent.ACTION_POINTER_DOWN -> if (!pinching) {
-                    pinching = true
-                    // The page already got the first finger: cancel it so it does not scroll or click.
-                    val cancel = android.view.MotionEvent.obtain(ev)
-                    cancel.action = android.view.MotionEvent.ACTION_CANCEL
-                    v.onTouchEvent(cancel)
-                    cancel.recycle()
-                }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    val was = pinching
-                    pinching = false
-                    if (was) return@setOnTouchListener true
+                android.view.MotionEvent.ACTION_DOWN -> multi = false
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> multi = true
+                android.view.MotionEvent.ACTION_UP -> if (multi) {
+                    multi = false
+                    scope.launch {
+                        kotlinx.coroutines.delay(500)
+                        val scale = try {
+                            bridge.call("viewport", timeoutMs = 3000).optDouble("scale", 1.0).toFloat()
+                        } catch (_: Exception) { 1f }
+                        val target = (Math.round(prefs.textScale * scale * 10f) / 10f).coerceIn(1f, 2f)
+                        if (Math.abs(target - prefs.textScale) >= 0.1f) offerZoom(target)
+                    }
                 }
             }
-            pinching
+            false // never consume: the page zooms as usual
         }
     }
 
+    private fun offerZoom(target: Float) {
+        val bar = findViewById<LinearLayout>(R.id.zoomBar)
+        findViewById<TextView>(R.id.zoomText).text = "להשאיר הגדלה של " + Math.round(target * 100) + "% לכל האתרים?"
+        findViewById<Button>(R.id.zoomApply).setOnClickListener { bar.visibility = View.GONE; setPageZoom(target) }
+        bar.visibility = View.VISIBLE
+        bar.removeCallbacks(hideZoomBar)
+        bar.postDelayed(hideZoomBar, 7000)
+    }
+
+    private val hideZoomBar = Runnable { findViewById<LinearLayout>(R.id.zoomBar).visibility = View.GONE }
+
     fun textScale(): Float = prefs.textScale
 
-    /** Sets the zoom of every page (1.0..2.0): text and layout grow together and reflow to the screen width. */
-    fun applyTextScale(scale: Float, announce: Boolean) {
-        val s = scale.coerceIn(1f, 2f)
+    /** Saves the page zoom (1.0..2.0) and restarts the app so the engine lays every site out for it. */
+    fun setPageZoom(scale: Float) {
+        val s = (Math.round(scale.coerceIn(1f, 2f) * 100f) / 100f)
+        if (Math.abs(s - prefs.textScale) < 0.01f) return
         prefs.textScale = s
-        // Earlier versions enlarged only the font (text spilled off the screen); keep that at 100%.
-        val settings = (application as App).runtime.settings
-        settings.setAutomaticFontSizeAdjustment(false)
-        settings.setFontSizeFactor(1f)
-        tabs.forEach { it.bridge.pushZoom(s) }
-        if (announce) Toast.makeText(this, "הגדלה: " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "הגדלה " + Math.round(s * 100) + "%: האפליקציה נפתחת מחדש", Toast.LENGTH_SHORT).show()
+        gecko.postDelayed({ Restart.now(this) }, 600)
+    }
+
+    private fun chooseZoom() {
+        val options = intArrayOf(100, 125, 150, 175, 200)
+        val labels = options.map { (if (Math.round(prefs.textScale * 100) == it) "● " else "") + it + "%" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("הגדלת התצוגה בכל האתרים")
+            .setItems(labels) { _, i -> setPageZoom(options[i] / 100f) }
+            .setNegativeButton("ביטול", null)
+            .show()
     }
 
     fun setDesktopMode(desktop: Boolean) {
@@ -530,7 +526,7 @@ class MainActivity : Activity() {
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
-            "הגדלה: " + Math.round(prefs.textScale * 100) + "% (איפוס ל-100%)",
+            "הגדלה: " + Math.round(prefs.textScale * 100) + "%",
             "קדימה",
             "דף הבית",
             "כתובת השרת",
@@ -547,7 +543,7 @@ class MainActivity : Activity() {
                     prefs.desktopMode = !prefs.desktopMode
                     applyDesktopMode()
                 }
-                4 -> applyTextScale(1f, announce = true)
+                4 -> chooseZoom()
                 5 -> if (canGoForward) session.goForward()
                 6 -> session.loadUri(Prefs.HOME)
                 7 -> editRelayUrl()

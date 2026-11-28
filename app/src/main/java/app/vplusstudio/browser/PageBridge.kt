@@ -25,7 +25,6 @@ class PageBridge(private val activity: MainActivity) : WebExtension.MessageDeleg
                 val obj = message as? JSONObject ?: return
                 if (obj.has("hello")) {
                     if (!portReady.isCompleted) portReady.complete(Unit)
-                    pushZoom(activity.textScale())
                     return
                 }
                 val d = pending.remove(obj.optInt("id", -1)) ?: return
@@ -42,13 +41,6 @@ class PageBridge(private val activity: MainActivity) : WebExtension.MessageDeleg
             }
         })
         if (!portReady.isCompleted) portReady.complete(Unit)
-    }
-
-    /** Fire-and-forget: tell the page its zoom factor (1.0 .. 2.0). */
-    fun pushZoom(factor: Float) {
-        try {
-            port?.postMessage(JSONObject().put("id", -1).put("op", "zoom").put("factor", factor.toDouble()))
-        } catch (_: Exception) {}
     }
 
     fun onPageStart() {

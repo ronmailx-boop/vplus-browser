@@ -175,28 +175,6 @@
     return { set: m.name, size: bytes.length, accept: input.accept || "" };
   }
 
-  // Page zoom like Chrome's accessibility zoom: everything grows and the layout reflows to the screen width
-  // (CSS zoom on <html> with the width divided by the factor), so nothing spills off the screen.
-  let zoomFactor = 1;
-  let zoomStyle = null;
-  function applyZoom(f) {
-    zoomFactor = Math.min(Math.max(Number(f) || 1, 1), 2);
-    if (zoomFactor <= 1.001) {
-      if (zoomStyle) { zoomStyle.remove(); zoomStyle = null; }
-      return { zoom: 1 };
-    }
-    if (!zoomStyle || !zoomStyle.isConnected) {
-      zoomStyle = document.createElement("style");
-      zoomStyle.id = "vplus-zoom";
-      (document.head || document.documentElement).appendChild(zoomStyle);
-    }
-    const w = Math.floor(window.innerWidth / zoomFactor);
-    zoomStyle.textContent = "html{zoom:" + zoomFactor + " !important;width:" + w + "px !important;" +
-      "max-width:" + w + "px !important;overflow-x:hidden !important}";
-    return { zoom: zoomFactor, width: w };
-  }
-  window.addEventListener("resize", () => { if (zoomFactor > 1.001) applyZoom(zoomFactor); });
-
   function scroll(dir, i) {
     const amount = Math.round(innerHeight * 0.8) * (dir === "up" ? -1 : 1);
     if (i !== undefined && i !== null) el(i).scrollBy(0, amount);
@@ -224,7 +202,7 @@
       case "scroll": return scroll(m.dir || "down", m.index);
       case "find": return find(String(m.query || ""));
       case "setfile": return setFile(m);
-      case "zoom": return applyZoom(m.factor);
+      case "viewport": return { scale: window.visualViewport ? window.visualViewport.scale : 1, width: innerWidth };
       case "focus": el(m.index).focus(); return { focused: label(el(m.index)) };
       case "js": {
         const r = await (0, eval)(m.code);
