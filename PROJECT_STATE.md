@@ -1,7 +1,7 @@
 # PROJECT_STATE: Vplus Browser
 
 ## Current Focus
-גרסה 0.1 נבנית ב-GitHub Actions. הצעד הבא: Ron מתקין את ה-APK ובודק התחברות ל-Google
+APK ראשון מוכן ב-Release latest. הצעד הבא: Ron מתקין את ה-APK ובודק התחברות ל-Google
 (console.cloud.google.com). אחר כך: Secret `CLOUDFLARE_API_TOKEN`, מיזוג ל-main (פריסת ה-relay), צימוד ובדיקה מקצה לקצה.
 
 ## Decisions
@@ -16,7 +16,7 @@
 - [x] relay Worker (נבדק מקומית עם wrangler dev וטלפון מדומה)
 - [x] `claude/hands.py`
 - [x] workflows: Build APK (release "latest"), Deploy relay
-- [ ] build ירוק ב-Actions
+- [x] build ירוק ב-Actions (run 4: AGP 9.5.3, Gradle 9.9.3, SDK 37.2, Kotlin 2.4.21, GeckoView 161)
 - [ ] בדיקת התחברות Google ב-GeckoView (Ron)
 - [ ] פריסת relay + צימוד + בדיקה מקצה לקצה
 - [ ] Skill ב-`vplus-skills` + שורה בהוראות הגלובליות, כדי שיעבוד מכל ריפו
