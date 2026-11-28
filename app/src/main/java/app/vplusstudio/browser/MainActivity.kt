@@ -144,6 +144,17 @@ class MainActivity : Activity() {
         return b.build()
     }
 
+    /** Switch between mobile and desktop site right away (user agent + viewport), then reload. */
+    private fun applyDesktopMode() {
+        val d = prefs.desktopMode
+        session.settings.userAgentMode =
+            if (d) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        session.settings.viewportMode =
+            if (d) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        session.reload()
+        Toast.makeText(this, if (d) "מצב מחשב" else "מצב נייד", Toast.LENGTH_SHORT).show()
+    }
+
     private fun attachExtension(ext: WebExtension) {
         session.webExtensionController.setMessageDelegate(ext, bridge, "browser")
     }
@@ -291,7 +302,7 @@ class MainActivity : Activity() {
                 }
                 2 -> {
                     prefs.desktopMode = !prefs.desktopMode
-                    Toast.makeText(this, "יחול אחרי פתיחה מחדש של האפליקציה", Toast.LENGTH_LONG).show()
+                    applyDesktopMode()
                 }
                 3 -> if (canGoForward) session.goForward()
                 4 -> session.loadUri(Prefs.HOME)
