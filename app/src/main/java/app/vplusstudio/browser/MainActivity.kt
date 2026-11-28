@@ -437,15 +437,31 @@ class MainActivity : Activity() {
                 tab.canGoForward = canGoForward
             }
 
-            // Links for apps (intent:, market:, tel:, mailto:, whatsapp:, fb: ...) open the matching Android app.
+            // Links for other apps. The owner wants sites in this browser, so:
+            // - Facebook's "open the app" upsell page is blocked (stay on the site);
+            // - a page that tries to open an app by itself (no tap) is blocked silently;
+            // - tel:/mailto:/sms:/whatsapp: that the owner tapped open directly; other app links ask first.
             override fun onLoadRequest(
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest,
             ): GeckoResult<org.mozilla.geckoview.AllowOrDeny>? {
                 val uri = request.uri
                 val scheme = uri.substringBefore(':').lowercase()
-                if (scheme in WEB_SCHEMES) return null
-                openExternal(uri, session)
+                if (scheme in WEB_SCHEMES) {
+                    if (isAppUpsell(uri)) {
+                        if (tab === current) showStatus("נשארים בדפדפן (פתיחת האפליקציה נחסמה)")
+                        return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
+                    }
+                    return null
+                }
+                if (request.hasUserGesture) {
+                    if (scheme in DIRECT_SCHEMES) openExternal(uri, session)
+                    else AlertDialog.Builder(this@MainActivity)
+                        .setMessage("האתר רוצה לפתוח אפליקציה אחרת. לפתוח אותה?")
+                        .setPositiveButton("פתח") { _, _ -> openExternal(uri, session) }
+                        .setNegativeButton("הישאר בדפדפן", null)
+                        .show()
+                }
                 return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
             }
 
@@ -639,6 +655,12 @@ class MainActivity : Activity() {
 
     // ---- links for other apps ----
 
+    private fun isAppUpsell(uri: String): Boolean {
+        val u = try { Uri.parse(uri) } catch (_: Exception) { return false }
+        val host = (u.host ?: "").lowercase()
+        return host.endsWith("facebook.com") && (u.path ?: "").startsWith("/mobile/android/upsell")
+    }
+
     /** Opens an app link with Android; for intent: links without an installed app, loads the fallback URL. */
     private fun openExternal(uri: String, from: GeckoSession) {
         try {
@@ -751,6 +773,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_FILE = 41
+        private val DIRECT_SCHEMES = setOf("tel", "mailto", "sms", "smsto", "whatsapp", "geo")
         private val WEB_SCHEMES = setOf("http", "https", "about", "data", "blob", "file", "resource", "moz-extension", "javascript")
     }
 }
