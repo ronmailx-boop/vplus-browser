@@ -113,6 +113,8 @@ class MainActivity : Activity() {
         findViewById<ImageButton>(R.id.btnReload).setOnClickListener { session.reload() }
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showMenu() }
         btnPause.setOnClickListener { togglePause() }
+        setupTextPinch()
+        applyTextScale(prefs.textScale, announce = false)
         urlBar.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
                 (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
@@ -176,6 +178,72 @@ class MainActivity : Activity() {
             b.viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
         }
         return b.build()
+    }
+
+    // ---- text size (two-finger pinch) ----
+
+    private var pinchScale = 1f
+
+    /**
+     * Two fingers on the page change the text size (100%..200%, steps of 10%) instead of zooming the page,
+     * so it also works on sites that block zoom. One finger still goes to the page as usual.
+     */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun setupTextPinch() {
+        val detector = android.view.ScaleGestureDetector(this,
+            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
+                    pinchScale = prefs.textScale
+                    return true
+                }
+
+                override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                    pinchScale = (pinchScale * d.scaleFactor).coerceIn(1f, 2f)
+                    val stepped = Math.round(pinchScale * 10f) / 10f
+                    if (stepped != prefs.textScale) applyTextScale(stepped, announce = false)
+                    return true
+                }
+
+                override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
+                    applyTextScale(prefs.textScale, announce = true)
+                }
+            })
+        var pinching = false
+        gecko.setOnTouchListener { v, ev ->
+            detector.onTouchEvent(ev)
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> if (!pinching) {
+                    pinching = true
+                    // The page already got the first finger: cancel it so it does not scroll or click.
+                    val cancel = android.view.MotionEvent.obtain(ev)
+                    cancel.action = android.view.MotionEvent.ACTION_CANCEL
+                    v.onTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    val was = pinching
+                    pinching = false
+                    if (was) return@setOnTouchListener true
+                }
+            }
+            pinching
+        }
+    }
+
+    /** Sets the text size of every page (1.0..2.0). */
+    fun applyTextScale(scale: Float, announce: Boolean) {
+        val s = scale.coerceIn(1f, 2f)
+        prefs.textScale = s
+        val settings = (application as App).runtime.settings
+        settings.setAutomaticFontSizeAdjustment(false)
+        settings.setFontSizeFactor(s)
+        if (announce) Toast.makeText(this, "גודל טקסט: " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+    }
+
+    fun setDesktopMode(desktop: Boolean) {
+        if (prefs.desktopMode == desktop) return
+        prefs.desktopMode = desktop
+        applyDesktopMode()
     }
 
     /** Switch between mobile and desktop site right away (user agent + viewport), then reload. */
@@ -458,6 +526,7 @@ class MainActivity : Activity() {
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
+            "גודל טקסט: " + Math.round(prefs.textScale * 100) + "% (איפוס ל-100%)",
             "קדימה",
             "דף הבית",
             "כתובת השרת",
@@ -474,9 +543,10 @@ class MainActivity : Activity() {
                     prefs.desktopMode = !prefs.desktopMode
                     applyDesktopMode()
                 }
-                4 -> if (canGoForward) session.goForward()
-                5 -> session.loadUri(Prefs.HOME)
-                6 -> editRelayUrl()
+                4 -> applyTextScale(1f, announce = true)
+                5 -> if (canGoForward) session.goForward()
+                6 -> session.loadUri(Prefs.HOME)
+                7 -> editRelayUrl()
             }
         }.show()
     }
