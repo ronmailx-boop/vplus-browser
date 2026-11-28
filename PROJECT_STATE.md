@@ -21,4 +21,5 @@
 - [x] בדיקת התחברות Google ב-GeckoView (Ron): עובד, כולל Cloud Console
 - [x] פריסת relay + צימוד + בדיקה מקצה לקצה (28.11: read + click + shot ב-Cloud Console)
 - [ ] Skill ב-`vplus-skills` + שורה בהוראות הגלובליות, כדי שיעבוד מכל ריפו
-- [ ] בהמשך: כרטיסיות, iframes, העלאת קבצים, הורדות
+- [x] כרטיסיות (28.11, נבדק מרחוק: tab-new, read, tab-switch, tab-close)
+- [ ] בהמשך: iframes, העלאת קבצים, הורדות
