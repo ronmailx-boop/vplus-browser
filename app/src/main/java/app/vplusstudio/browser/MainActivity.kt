@@ -230,14 +230,18 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Sets the text size of every page (1.0..2.0). */
+    fun textScale(): Float = prefs.textScale
+
+    /** Sets the zoom of every page (1.0..2.0): text and layout grow together and reflow to the screen width. */
     fun applyTextScale(scale: Float, announce: Boolean) {
         val s = scale.coerceIn(1f, 2f)
         prefs.textScale = s
+        // Earlier versions enlarged only the font (text spilled off the screen); keep that at 100%.
         val settings = (application as App).runtime.settings
         settings.setAutomaticFontSizeAdjustment(false)
-        settings.setFontSizeFactor(s)
-        if (announce) Toast.makeText(this, "גודל טקסט: " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+        settings.setFontSizeFactor(1f)
+        tabs.forEach { it.bridge.pushZoom(s) }
+        if (announce) Toast.makeText(this, "הגדלה: " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
     }
 
     fun setDesktopMode(desktop: Boolean) {
@@ -526,7 +530,7 @@ class MainActivity : Activity() {
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
-            "גודל טקסט: " + Math.round(prefs.textScale * 100) + "% (איפוס ל-100%)",
+            "הגדלה: " + Math.round(prefs.textScale * 100) + "% (איפוס ל-100%)",
             "קדימה",
             "דף הבית",
             "כתובת השרת",
