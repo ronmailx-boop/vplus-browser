@@ -215,15 +215,23 @@
 
   // Facebook's sticky "open the app" banner: hide it (the owner browses Facebook here, not in the app).
   if (/(^|\.)facebook\.com$/.test(location.hostname)) {
-    const hideUpsell = () => document.querySelectorAll('a[href*="/mobile/android/upsell"]').forEach(a => {
-      let box = a;
-      for (let k = 0; k < 6 && box.parentElement; k++) {
-        const pos = getComputedStyle(box).position;
-        if (pos === "fixed" || pos === "sticky") break;
-        box = box.parentElement;
-      }
-      box.style.setProperty("display", "none", "important");
-    });
+    let queued = false;
+    const hideUpsell = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        document.querySelectorAll('a[href*="/mobile/android/upsell"]').forEach(a => {
+          // Hide the fixed/sticky banner around the link if there is one close by, else just the link.
+          let target = a;
+          for (let box = a, k = 0; k < 6 && box; k++, box = box.parentElement) {
+            const pos = getComputedStyle(box).position;
+            if (pos === "fixed" || pos === "sticky") { target = box; break; }
+          }
+          target.style.setProperty("display", "none", "important");
+        });
+      });
+    };
     hideUpsell();
     new MutationObserver(hideUpsell).observe(document.documentElement, { childList: true, subtree: true });
   }
