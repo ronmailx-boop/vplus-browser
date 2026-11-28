@@ -1,8 +1,9 @@
 # PROJECT_STATE: Vplus Browser
 
 ## Current Focus
-APK ראשון מוכן ב-Release latest. הצעד הבא: Ron מתקין את ה-APK ובודק התחברות ל-Google
-(console.cloud.google.com). אחר כך: Secret `CLOUDFLARE_API_TOKEN`, מיזוג ל-main (פריסת ה-relay), צימוד ובדיקה מקצה לקצה.
+עובד מקצה לקצה. הצעד הבא: Ron מעלה את vplus-browser.skill ל-claude.ai, מוסיפים שורה להוראות הגלובליות; אחר כך כרטיסיות.
+לקחים: Cloudflare חוסם User-Agent של Python-urllib; pings של OkHttp לא נענים ב-DO עם hibernation (heartbeat טקסטואלי);
+אנדרואיד הורג את תהליך התוכן של Gecko ברקע (onKill/onCrash -> recover).
 
 ## Decisions
 - מנוע GeckoView (לא WebView) כדי שהתחברות עם Google תעבוד.
@@ -17,7 +18,7 @@ APK ראשון מוכן ב-Release latest. הצעד הבא: Ron מתקין את 
 - [x] `claude/hands.py`
 - [x] workflows: Build APK (release "latest"), Deploy relay
 - [x] build ירוק ב-Actions (run 4: AGP 9.5.3, Gradle 9.9.3, SDK 37.2, Kotlin 2.4.21, GeckoView 161)
-- [ ] בדיקת התחברות Google ב-GeckoView (Ron)
-- [ ] פריסת relay + צימוד + בדיקה מקצה לקצה
+- [x] בדיקת התחברות Google ב-GeckoView (Ron): עובד, כולל Cloud Console
+- [x] פריסת relay + צימוד + בדיקה מקצה לקצה (28.11: read + click + shot ב-Cloud Console)
 - [ ] Skill ב-`vplus-skills` + שורה בהוראות הגלובליות, כדי שיעבוד מכל ריפו
 - [ ] בהמשך: כרטיסיות, iframes, העלאת קבצים, הורדות

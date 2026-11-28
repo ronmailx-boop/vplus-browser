@@ -21,13 +21,27 @@ class RelayClient(
 
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
-        .pingInterval(25, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private var ws: WebSocket? = null
     private var wanted = false
     private var backoffMs = 1000L
     private var generation = 0
+    private var lastPong = 0L
+
+    // Protocol-level pings are not answered reliably by the relay (hibernating Durable Object), so the app
+    // sends a text "ping" that the relay auto-answers with "pong"; no pong for 50 s means the socket is dead.
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            val w = ws ?: return
+            if (System.currentTimeMillis() - lastPong > 50_000) {
+                w.cancel()
+                return
+            }
+            w.send("ping")
+            main.postDelayed(this, 15_000)
+        }
+    }
 
     fun start() {
         if (wanted) return
@@ -60,12 +74,15 @@ class RelayClient(
                 main.post {
                     if (gen != generation) return@post
                     backoffMs = 1000L
+                    lastPong = System.currentTimeMillis()
+                    main.removeCallbacks(heartbeat)
+                    main.postDelayed(heartbeat, 15_000)
                     onState(State.CONNECTED, "")
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (text == "pong") return
+                if (text == "pong") { main.post { if (gen == generation) lastPong = System.currentTimeMillis() }; return }
                 val obj = try { JSONObject(text) } catch (e: Exception) { return }
                 main.post { if (gen == generation) onCommand(obj) }
             }
@@ -87,6 +104,7 @@ class RelayClient(
     }
 
     private fun retry(why: String) {
+        main.removeCallbacks(heartbeat)
         ws = null
         if (!wanted) return
         onState(State.ERROR, why)

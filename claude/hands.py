@@ -17,6 +17,8 @@ Usage:  python3 hands.py <command> [args]
   key Enter|Tab|Escape|Backspace|Up|Down|Space
   scroll [down|up|top|bottom] [--index N]
   back | forward | reload | wait [MS]
+  info                         phone-side state: session open, extension, page script connected
+  recover                      reopen the browser engine and reload the last page (blank/black page)
   js "code"                    evaluate JS in the page (returns JSON)
   say "message"                show Ron a message on the phone
   ask "question"               yes/no dialog on the phone -> approved true/false
@@ -48,6 +50,7 @@ def call(path, body=None, timeout=180):
     req = urllib.request.Request(RELAY + path, data=data, method="POST" if body is not None else "GET")
     req.add_header("Authorization", "Bearer proxy-injects-the-real-token")
     req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", "vplus-hands/1.0")
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx()) as r:
             return json.loads(r.read() or b"{}")
@@ -64,7 +67,13 @@ def cmd(action, **kw):
     body = {"action": action, **{k: v for k, v in kw.items() if v is not None}}
     if "confirm" in body:
         body["timeout"] = 170
-    return call("/cmd", body)
+    # The phone may be reconnecting for a few seconds: retry while the relay says it is not connected.
+    for _ in range(6):
+        res = call("/cmd", body)
+        if not (isinstance(res, dict) and res.get("http") == 409 and "not connected" in str(res.get("error"))):
+            return res
+        time.sleep(3)
+    return res
 
 
 def opt(args, name, default=None, flag=False):
@@ -149,7 +158,9 @@ def main(argv):
     if c == "scroll":
         idx = opt(args, "--index")
         return show(cmd("scroll", dir=args[0] if args else "down", index=int(idx) if idx else None))
-    if c in ("back", "forward", "reload"):
+    if c == "info":
+        return show(cmd("status"))
+    if c in ("back", "forward", "reload", "recover"):
         return show(cmd(c))
     if c == "wait":
         return show(cmd("wait", ms=int(args[0]) if args else 1500))

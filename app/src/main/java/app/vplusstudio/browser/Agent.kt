@@ -48,6 +48,11 @@ class Agent(private val a: MainActivity) {
 
     private suspend fun run(action: String, c: JSONObject): JSONObject = when (action) {
         "status" -> info().put("paused", a.paused)
+            .put("sessionOpen", a.session.isOpen)
+            .put("extension", a.extensionAttached)
+            .put("pageScript", a.bridge.connected)
+
+        "recover" -> { a.recoverSession("Claude"); a.bridge.waitForPage(); info().put("pageScript", a.bridge.connected) }
 
         "goto" -> {
             val url = c.getString("url")
@@ -188,7 +193,11 @@ class Agent(private val a: MainActivity) {
     }
 
     private suspend fun screenshot(maxWidth: Int): JSONObject {
-        val bmp: Bitmap = a.geckoView().capturePixels().await() ?: throw Exception("screenshot failed")
+        val bmp: Bitmap = try {
+            a.geckoView().capturePixels().await() ?: throw Exception("screenshot failed")
+        } catch (e: Exception) {
+            throw Exception("screenshot failed (" + e.message + "); the page may be blank - try the recover command")
+        }
         val scale = if (bmp.width > maxWidth) maxWidth.toFloat() / bmp.width else 1f
         val out = if (scale < 1f)
             Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)

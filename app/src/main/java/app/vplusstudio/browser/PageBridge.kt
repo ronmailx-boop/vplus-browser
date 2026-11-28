@@ -16,6 +16,8 @@ class PageBridge(private val activity: MainActivity) : WebExtension.MessageDeleg
     private val pending = HashMap<Int, CompletableDeferred<JSONObject>>()
     private val ids = AtomicInteger(1)
 
+    val connected: Boolean get() = port != null
+
     override fun onConnect(p: WebExtension.Port) {
         port = p
         p.setDelegate(object : WebExtension.PortDelegate {
