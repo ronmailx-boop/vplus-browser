@@ -62,7 +62,8 @@ export class Hub extends DurableObject {
     if (!p) return json({ error: "not paired yet: open Vplus Browser on the phone first" }, 409);
     if (p.hash !== hash) return json({ error: "wrong token" }, 403);
 
-    const phone = this.ctx.getWebSockets()[0];
+    // Only an open socket counts; a socket that died without a clean close can linger in the list.
+    const phone = this.ctx.getWebSockets().find(ws => ws.readyState === 1);
     if (url.pathname === "/status") {
       return json({ paired: true, pairedAt: p.at, phoneConnected: !!phone });
     }
@@ -81,7 +82,13 @@ export class Hub extends DurableObject {
         }, waitMs);
         this.pending.set(id, d => { clearTimeout(timer); resolve(d); });
       });
-      phone.send(JSON.stringify({ ...body, id }));
+      try {
+        phone.send(JSON.stringify({ ...body, id }));
+      } catch (e) {
+        this.pending.delete(id);
+        try { phone.close(1011, "send failed"); } catch (_) {}
+        return json({ ok: false, error: "phone connection dropped: reopen Vplus Browser" }, 409);
+      }
       const d = await reply;
       delete d.id;
       return json(d);
@@ -105,7 +112,11 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === "/") return new Response("Vplus Browser relay\n");
-    const stub = env.HUB.get(env.HUB.idFromName("main"));
-    return stub.fetch(req);
+    try {
+      const stub = env.HUB.get(env.HUB.idFromName("main"));
+      return await stub.fetch(req);
+    } catch (e) {
+      return json({ ok: false, error: "relay error: " + String((e && e.message) || e) }, 500);
+    }
   },
 };
