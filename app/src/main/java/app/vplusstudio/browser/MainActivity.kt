@@ -120,7 +120,17 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (prefs.remoteEnabled) relay.start()
+        session.setActive(true)
+        // After the app was in the background the old socket may be dead without OkHttp knowing yet:
+        // always reconnect so the status bar never shows a stale "connected".
+        if (prefs.remoteEnabled) relay.restart()
+    }
+
+    /** Android may kill Gecko's content process while we are in the background: reopen and reload. */
+    fun recoverSession(reason: String) {
+        if (!session.isOpen) session.open((application as App).runtime)
+        session.loadUri(prefs.lastUrl)
+        showStatus("הדף נטען מחדש ($reason)")
     }
 
     override fun onDestroy() {
@@ -155,8 +165,14 @@ class MainActivity : Activity() {
         Toast.makeText(this, if (d) "מצב מחשב" else "מצב נייד", Toast.LENGTH_SHORT).show()
     }
 
+    var extensionAttached = false
+        private set
+
     private fun attachExtension(ext: WebExtension) {
         session.webExtensionController.setMessageDelegate(ext, bridge, "browser")
+        extensionAttached = true
+        // The first page may have loaded before the extension was ready; reload so its script connects.
+        session.reload()
     }
 
     private fun setupDelegates() {
@@ -217,6 +233,10 @@ class MainActivity : Activity() {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 currentTitle = title ?: ""
             }
+
+            override fun onKill(session: GeckoSession) = recoverSession("kill")
+
+            override fun onCrash(session: GeckoSession) = recoverSession("crash")
         }
 
         session.promptDelegate = Prompts(this)

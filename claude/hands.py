@@ -17,6 +17,8 @@ Usage:  python3 hands.py <command> [args]
   key Enter|Tab|Escape|Backspace|Up|Down|Space
   scroll [down|up|top|bottom] [--index N]
   back | forward | reload | wait [MS]
+  info                         phone-side state: session open, extension, page script connected
+  recover                      reopen the browser engine and reload the last page (blank/black page)
   js "code"                    evaluate JS in the page (returns JSON)
   say "message"                show Ron a message on the phone
   ask "question"               yes/no dialog on the phone -> approved true/false
@@ -150,7 +152,9 @@ def main(argv):
     if c == "scroll":
         idx = opt(args, "--index")
         return show(cmd("scroll", dir=args[0] if args else "down", index=int(idx) if idx else None))
-    if c in ("back", "forward", "reload"):
+    if c == "info":
+        return show(cmd("status"))
+    if c in ("back", "forward", "reload", "recover"):
         return show(cmd(c))
     if c == "wait":
         return show(cmd("wait", ms=int(args[0]) if args else 1500))
