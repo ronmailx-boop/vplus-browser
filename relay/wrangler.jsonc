@@ -1,0 +1,12 @@
+// Relay between Claude Code sessions (HTTPS) and the Vplus Browser app (WebSocket).
+{
+  "name": "vplus-browser-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "routes": [{ "pattern": "browser-relay.vplusstudio.app", "custom_domain": true }],
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  // Bump PAIRING_EPOCH (and deploy) to forget the paired phone; the next phone that connects pairs again.
+  "vars": { "PAIRING_EPOCH": "1" }
+}

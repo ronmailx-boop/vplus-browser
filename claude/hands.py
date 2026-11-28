@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Drive the Vplus Browser on Ron's phone from a Claude Code session.
+
+The pairing token is injected by the session's network proxy for the relay host
+(saved once with request_credential), so this script only sends a dummy bearer.
+
+Usage:  python3 hands.py <command> [args]
+  status                       relay + phone state
+  goto URL                     open a page and wait for it to load
+  read [--max N]               page url/title, numbered interactive elements, visible text
+  find TEXT                    elements whose label contains TEXT
+  shot [--out FILE]            screenshot (JPEG) -> prints the saved path (open it with Read)
+  click N [--js] [--confirm "question for Ron"]
+  tap X Y                      tap at screenshot coordinates (from the last shot)
+  type N "text" [--append] [--enter]
+  select N "option"
+  key Enter|Tab|Escape|Backspace|Up|Down|Space
+  scroll [down|up|top|bottom] [--index N]
+  back | forward | reload | wait [MS]
+  js "code"                    evaluate JS in the page (returns JSON)
+  say "message"                show Ron a message on the phone
+  ask "question"               yes/no dialog on the phone -> approved true/false
+Env: VPLUS_RELAY (default https://browser-relay.vplusstudio.app)
+"""
+import json
+import os
+import ssl
+import sys
+import time
+import base64
+import urllib.request
+import urllib.error
+
+RELAY = os.environ.get("VPLUS_RELAY", "https://browser-relay.vplusstudio.app").rstrip("/")
+SHOT_DIR = os.environ.get("VPLUS_SHOT_DIR", "/tmp/vplus-hands")
+STATE = os.path.join(SHOT_DIR, "last-shot.json")
+
+
+def ctx():
+    for f in (os.environ.get("SSL_CERT_FILE"), os.environ.get("REQUESTS_CA_BUNDLE"), "/root/.ccr/ca-bundle.crt"):
+        if f and os.path.exists(f):
+            return ssl.create_default_context(cafile=f)
+    return ssl.create_default_context()
+
+
+def call(path, body=None, timeout=180):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(RELAY + path, data=data, method="POST" if body is not None else "GET")
+    req.add_header("Authorization", "Bearer proxy-injects-the-real-token")
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx()) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read() or b"{}") | {"http": e.code}
+        except Exception:
+            return {"ok": False, "error": f"HTTP {e.code}", "http": e.code}
+    except Exception as e:
+        return {"ok": False, "error": f"relay unreachable: {e}"}
+
+
+def cmd(action, **kw):
+    body = {"action": action, **{k: v for k, v in kw.items() if v is not None}}
+    if "confirm" in body:
+        body["timeout"] = 170
+    return call("/cmd", body)
+
+
+def opt(args, name, default=None, flag=False):
+    if name in args:
+        i = args.index(name)
+        if flag:
+            args.pop(i)
+            return True
+        val = args[i + 1]
+        del args[i:i + 2]
+        return val
+    return False if flag else default
+
+
+def show(res):
+    if not isinstance(res, dict):
+        print(res)
+        return 1
+    if res.get("ok") is False or "error" in res and "result" not in res:
+        print("ERROR:", res.get("error"), f"(HTTP {res['http']})" if res.get("http") else "")
+        return 1
+    r = res.get("result", res)
+    if "elements" in r:
+        print(f"URL: {r.get('url')}\nTITLE: {r.get('title')}\nSCROLL: {r.get('scroll')}\n")
+        print("ELEMENTS:\n" + (r.get("elements") or "(none)"))
+        print("\nTEXT:\n" + (r.get("text") or ""))
+    elif "matches" in r:
+        print(r["matches"])
+    else:
+        print(json.dumps(r, ensure_ascii=False, indent=1))
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    c, args = argv[0], argv[1:]
+    confirm = opt(args, "--confirm")
+
+    if c == "status":
+        return show(call("/status"))
+    if c == "goto":
+        url = args[0]
+        if "://" not in url:
+            url = "https://" + url
+        return show(cmd("goto", url=url))
+    if c == "read":
+        return show(cmd("read", maxText=int(opt(args, "--max", 6000))))
+    if c == "find":
+        return show(cmd("find", query=" ".join(args)))
+    if c == "shot":
+        out = opt(args, "--out")
+        res = cmd("shot", maxWidth=int(opt(args, "--width", 720)))
+        r = res.get("result") if isinstance(res, dict) else None
+        if not r or "image" not in r:
+            return show(res)
+        os.makedirs(SHOT_DIR, exist_ok=True)
+        out = out or os.path.join(SHOT_DIR, f"shot-{int(time.time())}.jpg")
+        with open(out, "wb") as f:
+            f.write(base64.b64decode(r["image"]))
+        with open(STATE, "w") as f:
+            json.dump({"scale": r.get("scale", 1)}, f)
+        print(f"saved {out} ({r['width']}x{r['height']})  url={r.get('url')}  title={r.get('title')}")
+        return 0
+    if c == "click":
+        js = opt(args, "--js", flag=True)
+        return show(cmd("click", index=int(args[0]), js=js or None, confirm=confirm or None))
+    if c == "tap":
+        scale = 1
+        if os.path.exists(STATE):
+            scale = json.load(open(STATE)).get("scale", 1)
+        return show(cmd("tap", x=float(args[0]), y=float(args[1]), scale=scale, confirm=confirm or None))
+    if c == "type":
+        append = opt(args, "--append", flag=True)
+        enter = opt(args, "--enter", flag=True)
+        return show(cmd("type", index=int(args[0]), text=args[1], append=append, enter=enter, confirm=confirm or None))
+    if c == "select":
+        return show(cmd("select", index=int(args[0]), option=args[1], confirm=confirm or None))
+    if c == "key":
+        return show(cmd("key", key=args[0] if args else "Enter", confirm=confirm or None))
+    if c == "scroll":
+        idx = opt(args, "--index")
+        return show(cmd("scroll", dir=args[0] if args else "down", index=int(idx) if idx else None))
+    if c in ("back", "forward", "reload"):
+        return show(cmd(c))
+    if c == "wait":
+        return show(cmd("wait", ms=int(args[0]) if args else 1500))
+    if c == "js":
+        return show(cmd("js", code=args[0], confirm=confirm or None))
+    if c == "say":
+        return show(cmd("say", text=" ".join(args)))
+    if c == "ask":
+        return show(call("/cmd", {"action": "ask", "text": " ".join(args), "timeout": 170}))
+    print("unknown command; run with --help")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

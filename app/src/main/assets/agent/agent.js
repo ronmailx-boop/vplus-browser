@@ -1,0 +1,189 @@
+// Runs in every top-level page. Receives commands from the app over a native port,
+// reads the page and acts on it. Never reads or fills password fields.
+"use strict";
+(() => {
+  let els = [];
+  const port = browser.runtime.connectNative("browser");
+
+  const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,' +
+    '[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],' +
+    '[role=menuitemcheckbox],[role=option],[role=switch],[role=combobox],[role=textbox],' +
+    '[role=treeitem],[onclick],[contenteditable=""],[contenteditable=true],[tabindex]:not([tabindex="-1"])';
+
+  function collect(root, out) {
+    root.querySelectorAll(INTERACTIVE).forEach(e => out.push(e));
+    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot, out); });
+    return out;
+  }
+
+  function visible(e) {
+    const r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    const s = getComputedStyle(e);
+    return s.visibility !== "hidden" && s.display !== "none" && parseFloat(s.opacity || "1") > 0.05;
+  }
+
+  const clean = t => (t || "").replace(/\s+/g, " ").trim();
+  const cut = (t, n) => t.length > n ? t.slice(0, n) + "…" : t;
+
+  function label(e) {
+    const aria = e.getAttribute("aria-label");
+    let lbl = "";
+    if (e.labels && e.labels.length) lbl = clean(e.labels[0].innerText);
+    const txt = clean(e.innerText || e.textContent);
+    return cut(clean(aria || lbl || txt || e.getAttribute("placeholder") || e.getAttribute("title") ||
+      e.getAttribute("alt") || e.getAttribute("name") || (e.tagName === "A" ? e.getAttribute("href") : "") || ""), 80);
+  }
+
+  function describe(e, i) {
+    const tag = e.tagName.toLowerCase();
+    const role = e.getAttribute("role");
+    let kind = role || tag;
+    let extra = "";
+    if (tag === "input") {
+      const type = (e.type || "text").toLowerCase();
+      kind = "input:" + type;
+      if (type === "password") extra = " [password - user types it]";
+      else if (type === "checkbox" || type === "radio") extra = e.checked ? " [checked]" : " [unchecked]";
+      else if (e.value) extra = ' value="' + cut(e.value, 60) + '"';
+    } else if (tag === "textarea" && e.value) extra = ' value="' + cut(e.value, 60) + '"';
+    else if (tag === "select") {
+      const o = e.options[e.selectedIndex];
+      extra = ' selected="' + cut(clean(o ? o.text : ""), 40) + '" options=' +
+        cut(Array.from(e.options).map(x => clean(x.text)).join("|"), 200);
+    }
+    if (e.getAttribute("aria-checked")) extra += " [aria-checked=" + e.getAttribute("aria-checked") + "]";
+    if (e.getAttribute("aria-expanded")) extra += " [expanded=" + e.getAttribute("aria-expanded") + "]";
+    if (e.disabled || e.getAttribute("aria-disabled") === "true") extra += " [disabled]";
+    const r = e.getBoundingClientRect();
+    const off = (r.bottom < 0 || r.top > innerHeight) ? " (offscreen)" : "";
+    return "[" + i + "] " + kind + ' "' + label(e) + '"' + extra + off;
+  }
+
+  function read(maxText) {
+    els = collect(document, []).filter(visible);
+    const seen = new Set();
+    els = els.filter(e => { if (seen.has(e)) return false; seen.add(e); return true; });
+    const lines = els.map(describe);
+    const text = clean(document.body ? document.body.innerText : "");
+    return {
+      url: location.href, title: document.title,
+      scroll: { y: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight },
+      elements: lines.join("\n"),
+      text: cut(text, maxText || 6000)
+    };
+  }
+
+  function el(i) {
+    const e = els[i];
+    if (!e || !e.isConnected) throw new Error("element " + i + " not found - run read again");
+    return e;
+  }
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  async function locate(i) {
+    const e = el(i);
+    e.scrollIntoView({ block: "center", inline: "center" });
+    await sleep(250);
+    const r = e.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const scale = vv ? vv.scale : 1, ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
+    const dpr = window.devicePixelRatio || 1;
+    return {
+      x: (r.left + r.width / 2 - ox) * scale * dpr,
+      y: (r.top + r.height / 2 - oy) * scale * dpr,
+      label: label(e), tag: e.tagName.toLowerCase(), type: (e.type || "").toLowerCase()
+    };
+  }
+
+  function jsClick(i) {
+    const e = el(i);
+    e.scrollIntoView({ block: "center" });
+    const opts = { bubbles: true, cancelable: true, view: window };
+    ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach(t =>
+      e.dispatchEvent(t.startsWith("pointer") ? new PointerEvent(t, opts) : new MouseEvent(t, opts)));
+    e.click();
+    return { clicked: label(e) };
+  }
+
+  function setValue(e, value) {
+    const proto = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
+      e instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    const d = Object.getOwnPropertyDescriptor(proto, "value");
+    if (d && d.set) d.set.call(e, value); else e.value = value;
+    e.dispatchEvent(new Event("input", { bubbles: true }));
+    e.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function type(i, text, append) {
+    const e = el(i);
+    if ((e.type || "").toLowerCase() === "password")
+      throw new Error("password field - the user types passwords on the phone");
+    e.scrollIntoView({ block: "center" });
+    e.focus();
+    if (e.isContentEditable) {
+      if (!append) document.execCommand("selectAll", false, null);
+      document.execCommand("insertText", false, text);
+    } else {
+      setValue(e, append ? (e.value || "") + text : text);
+    }
+    return { typed: text.length, into: label(e) };
+  }
+
+  function select(i, option) {
+    const e = el(i);
+    if (e.tagName !== "SELECT") throw new Error("element " + i + " is not a <select> - click it instead");
+    const want = clean(option).toLowerCase();
+    const o = Array.from(e.options).find(x => clean(x.text).toLowerCase() === want || x.value === option) ||
+      Array.from(e.options).find(x => clean(x.text).toLowerCase().includes(want));
+    if (!o) throw new Error("option not found: " + option);
+    setValue(e, o.value);
+    return { selected: clean(o.text) };
+  }
+
+  function scroll(dir, i) {
+    const amount = Math.round(innerHeight * 0.8) * (dir === "up" ? -1 : 1);
+    if (i !== undefined && i !== null) el(i).scrollBy(0, amount);
+    else if (dir === "top") scrollTo(0, 0);
+    else if (dir === "bottom") scrollTo(0, document.documentElement.scrollHeight);
+    else scrollBy(0, amount);
+    return { y: Math.round(scrollY), height: document.documentElement.scrollHeight };
+  }
+
+  function find(q) {
+    const want = clean(q).toLowerCase();
+    read();
+    const hits = [];
+    els.forEach((e, i) => { if (label(e).toLowerCase().includes(want)) hits.push(describe(e, i)); });
+    return { matches: hits.join("\n") || "(no interactive element matches)" };
+  }
+
+  async function handle(m) {
+    switch (m.op) {
+      case "read": return read(m.maxText);
+      case "locate": return await locate(m.index);
+      case "jsclick": return jsClick(m.index);
+      case "type": return type(m.index, String(m.text || ""), !!m.append);
+      case "select": return select(m.index, String(m.option || ""));
+      case "scroll": return scroll(m.dir || "down", m.index);
+      case "find": return find(String(m.query || ""));
+      case "focus": el(m.index).focus(); return { focused: label(el(m.index)) };
+      case "js": {
+        const r = await (0, eval)(m.code);
+        return { value: r === undefined ? null : JSON.parse(JSON.stringify(r)) };
+      }
+      case "ping": return { url: location.href };
+      default: throw new Error("unknown op " + m.op);
+    }
+  }
+
+  port.onMessage.addListener(async m => {
+    try {
+      port.postMessage({ id: m.id, ok: true, result: await handle(m) });
+    } catch (e) {
+      port.postMessage({ id: m.id, ok: false, error: String((e && e.message) || e) });
+    }
+  });
+  port.postMessage({ hello: location.href });
+})();

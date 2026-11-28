@@ -1,0 +1,11 @@
+build/
+.gradle/
+*/build/
+local.properties
+.idea/
+*.iml
+.env
+relay/node_modules/
+relay/.wrangler/
+*.jks
+*.keystore
