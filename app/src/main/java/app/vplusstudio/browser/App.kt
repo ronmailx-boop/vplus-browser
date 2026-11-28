@@ -7,11 +7,15 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 
 class App : Application() {
     val runtime: GeckoRuntime by lazy {
-        val settings = GeckoRuntimeSettings.Builder()
+        val builder = GeckoRuntimeSettings.Builder()
             .consoleOutput(false)
             .aboutConfigEnabled(false)
-            .build()
-        GeckoRuntime.create(this, settings)
+            .forceUserScalableEnabled(true) // pinch-zoom also on sites that block it
+        val rt = GeckoRuntime.create(this, builder.build())
+        // Text size is set per site (MainActivity.applySiteTextSize); start at 100%.
+        rt.settings.setAutomaticFontSizeAdjustment(false)
+        rt.settings.setFontSizeFactor(1f)
+        rt
     }
 
     override fun onCreate() {

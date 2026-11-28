@@ -202,6 +202,7 @@
       case "scroll": return scroll(m.dir || "down", m.index);
       case "find": return find(String(m.query || ""));
       case "setfile": return setFile(m);
+      case "viewport": return { scale: window.visualViewport ? window.visualViewport.scale : 1, width: innerWidth };
       case "focus": el(m.index).focus(); return { focused: label(el(m.index)) };
       case "js": {
         const r = await (0, eval)(m.code);
@@ -210,6 +211,29 @@
       case "ping": return { url: location.href };
       default: throw new Error("unknown op " + m.op);
     }
+  }
+
+  // Facebook's sticky "open the app" banner: hide it (the owner browses Facebook here, not in the app).
+  if (/(^|\.)facebook\.com$/.test(location.hostname)) {
+    let queued = false;
+    const hideUpsell = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        // The banner is a fixed bar at the bottom with a button "פתיחת האפליקציה" / "Open app" (no link).
+        const re = /^(פתיחת האפליקציה|Open app|Open the app|Use (the )?Facebook app|Open Facebook app)$/i;
+        document.querySelectorAll('button, a, div[role=button], span').forEach(e => {
+          if (!re.test((e.textContent || "").trim()) && !/\/mobile\/android\/upsell/.test(e.getAttribute("href") || "")) return;
+          for (let box = e, k = 0; k < 8 && box; k++, box = box.parentElement) {
+            const pos = getComputedStyle(box).position;
+            if (pos === "fixed" || pos === "sticky") { box.style.setProperty("display", "none", "important"); break; }
+          }
+        });
+      });
+    };
+    hideUpsell();
+    new MutationObserver(hideUpsell).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   port.onMessage.addListener(async m => {

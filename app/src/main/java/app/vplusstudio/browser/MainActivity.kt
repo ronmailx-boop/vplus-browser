@@ -114,7 +114,6 @@ class MainActivity : Activity() {
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showMenu() }
         btnPause.setOnClickListener { togglePause() }
         setupTextPinch()
-        applyTextScale(prefs.textScale, announce = false)
         urlBar.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
                 (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
@@ -180,32 +179,61 @@ class MainActivity : Activity() {
         return b.build()
     }
 
-    // ---- text size (two-finger pinch) ----
+    // ---- text size per site (two-finger pinch) ----
+
+    /** The site key for per-site text size: host without "www." / "m.". */
+    fun siteKey(url: String = currentUrl): String {
+        val h = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
+        return h.lowercase().removePrefix("www.").removePrefix("m.")
+    }
+
+    fun textScale(): Float = prefs.siteScale(siteKey())
+
+    private var appliedScale = -1f
+
+    /** Applies the current site's text size to the engine (cheap; called on page and tab changes). */
+    fun applySiteTextSize() {
+        val s = textScale().coerceIn(1f, 2f)
+        if (s == appliedScale) return
+        appliedScale = s
+        val settings = (application as App).runtime.settings
+        settings.setAutomaticFontSizeAdjustment(false)
+        settings.setFontSizeFactor(s)
+    }
+
+    /** Sets the text size of the current site (1.0..2.0) and applies it right away. */
+    fun setSiteTextSize(scale: Float, announce: Boolean) {
+        val s = (Math.round(scale.coerceIn(1f, 2f) * 10f) / 10f)
+        val key = siteKey()
+        prefs.setSiteScale(key, s)
+        applySiteTextSize()
+        if (announce) Toast.makeText(this, "גודל טקסט ב-" + key + ": " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+    }
 
     private var pinchScale = 1f
 
     /**
-     * Two fingers on the page change the text size (100%..200%, steps of 10%) instead of zooming the page,
-     * so it also works on sites that block zoom. One finger still goes to the page as usual.
+     * Two fingers on the page change the text size of this site (100%..200%, steps of 10%), live.
+     * One finger still goes to the page as usual.
      */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun setupTextPinch() {
         val detector = android.view.ScaleGestureDetector(this,
             object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
-                    pinchScale = prefs.textScale
+                    pinchScale = textScale()
                     return true
                 }
 
                 override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
                     pinchScale = (pinchScale * d.scaleFactor).coerceIn(1f, 2f)
                     val stepped = Math.round(pinchScale * 10f) / 10f
-                    if (stepped != prefs.textScale) applyTextScale(stepped, announce = false)
+                    if (stepped != textScale()) setSiteTextSize(stepped, announce = false)
                     return true
                 }
 
                 override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
-                    applyTextScale(prefs.textScale, announce = true)
+                    setSiteTextSize(textScale(), announce = true)
                 }
             })
         var pinching = false
@@ -230,14 +258,15 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Sets the text size of every page (1.0..2.0). */
-    fun applyTextScale(scale: Float, announce: Boolean) {
-        val s = scale.coerceIn(1f, 2f)
-        prefs.textScale = s
-        val settings = (application as App).runtime.settings
-        settings.setAutomaticFontSizeAdjustment(false)
-        settings.setFontSizeFactor(s)
-        if (announce) Toast.makeText(this, "גודל טקסט: " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+    private fun chooseTextSize() {
+        val options = intArrayOf(100, 125, 150, 175, 200)
+        val now = Math.round(textScale() * 100)
+        val labels = options.map { (if (now == it) "● " else "") + it + "%" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("גודל טקסט ב-" + siteKey())
+            .setItems(labels) { _, i -> setSiteTextSize(options[i] / 100f, announce = true) }
+            .setNegativeButton("ביטול", null)
+            .show()
     }
 
     fun setDesktopMode(desktop: Boolean) {
@@ -306,6 +335,7 @@ class MainActivity : Activity() {
         }
         tab.session.setActive(true)
         if (!urlBar.hasFocus()) urlBar.setText(tab.url)
+        applySiteTextSize()
         progress.visibility = View.GONE
         updateTabCount()
         saveTabs()
@@ -392,6 +422,7 @@ class MainActivity : Activity() {
             ) {
                 tab.url = url ?: ""
                 if (tab === current && !urlBar.hasFocus()) urlBar.setText(tab.url)
+                if (tab === current) applySiteTextSize()
                 if (tab.url.startsWith("http")) {
                     if (tab === current) prefs.lastUrl = tab.url
                     saveTabs()
@@ -404,6 +435,34 @@ class MainActivity : Activity() {
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
                 tab.canGoForward = canGoForward
+            }
+
+            // Links for other apps. The owner wants sites in this browser, so:
+            // - Facebook's "open the app" upsell page is blocked (stay on the site);
+            // - a page that tries to open an app by itself (no tap) is blocked silently;
+            // - tel:/mailto:/sms:/whatsapp: that the owner tapped open directly; other app links ask first.
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<org.mozilla.geckoview.AllowOrDeny>? {
+                val uri = request.uri
+                val scheme = uri.substringBefore(':').lowercase()
+                if (scheme in WEB_SCHEMES) {
+                    if (isAppUpsell(uri)) {
+                        if (tab === current) showStatus("נשארים בדפדפן (פתיחת האפליקציה נחסמה)")
+                        return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
+                    }
+                    return null
+                }
+                if (request.hasUserGesture) {
+                    if (scheme in DIRECT_SCHEMES) openExternal(uri, session)
+                    else AlertDialog.Builder(this@MainActivity)
+                        .setMessage("האתר רוצה לפתוח אפליקציה אחרת. לפתוח אותה?")
+                        .setPositiveButton("פתח") { _, _ -> openExternal(uri, session) }
+                        .setNegativeButton("הישאר בדפדפן", null)
+                        .show()
+                }
+                return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
             }
 
             // target=_blank / window.open: a new tab (keeps window.opener, needed by sign-in popups).
@@ -526,7 +585,7 @@ class MainActivity : Activity() {
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
-            "גודל טקסט: " + Math.round(prefs.textScale * 100) + "% (איפוס ל-100%)",
+            "גודל טקסט באתר הזה: " + Math.round(textScale() * 100) + "%",
             "קדימה",
             "דף הבית",
             "כתובת השרת",
@@ -543,7 +602,7 @@ class MainActivity : Activity() {
                     prefs.desktopMode = !prefs.desktopMode
                     applyDesktopMode()
                 }
-                4 -> applyTextScale(1f, announce = true)
+                4 -> chooseTextSize()
                 5 -> if (canGoForward) session.goForward()
                 6 -> session.loadUri(Prefs.HOME)
                 7 -> editRelayUrl()
@@ -592,6 +651,44 @@ class MainActivity : Activity() {
             .setNeutralButton("ברירת מחדל") { _, _ -> prefs.relayUrl = Prefs.DEFAULT_RELAY; relay.restart() }
             .setNegativeButton("ביטול", null)
             .show()
+    }
+
+    // ---- links for other apps ----
+
+    private fun isAppUpsell(uri: String): Boolean {
+        val u = try { Uri.parse(uri) } catch (_: Exception) { return false }
+        val host = (u.host ?: "").lowercase()
+        return host.endsWith("facebook.com") && (u.path ?: "").startsWith("/mobile/android/upsell")
+    }
+
+    /** Opens an app link with Android; for intent: links without an installed app, loads the fallback URL. */
+    private fun openExternal(uri: String, from: GeckoSession) {
+        try {
+            val intent = if (uri.startsWith("intent:")) {
+                Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
+                    // Never let a web page target a specific (possibly private) component.
+                    component = null
+                    selector = null
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+            } else Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addCategory(Intent.CATEGORY_BROWSABLE)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(intent)
+            } catch (e: android.content.ActivityNotFoundException) {
+                val fallback = intent.getStringExtra("browser_fallback_url")
+                when {
+                    fallback != null && fallback.startsWith("http") -> from.loadUri(fallback)
+                    intent.`package` != null -> startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + intent.`package`))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    else -> Toast.makeText(this, "אין אפליקציה שיכולה לפתוח את הקישור", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "לא ניתן לפתוח את הקישור", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // ---- file upload ----
@@ -676,5 +773,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_FILE = 41
+        private val DIRECT_SCHEMES = setOf("tel", "mailto", "sms", "smsto", "whatsapp", "geo")
+        private val WEB_SCHEMES = setOf("http", "https", "about", "data", "blob", "file", "resource", "moz-extension", "javascript")
     }
 }
