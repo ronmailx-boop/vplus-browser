@@ -22,4 +22,5 @@
 - [x] פריסת relay + צימוד + בדיקה מקצה לקצה (28.11: read + click + shot ב-Cloud Console)
 - [ ] Skill ב-`vplus-skills` + שורה בהוראות הגלובליות, כדי שיעבוד מכל ריפו
 - [x] כרטיסיות (28.11, נבדק מרחוק: tab-new, read, tab-switch, tab-close)
-- [ ] בהמשך: iframes, העלאת קבצים, הורדות
+- [x] העלאת קבצים (28.11: בורר קבצים בטלפון + פקודת upload; נבדק ב-tinypng)
+- [ ] בהמשך: iframes, הורדות
