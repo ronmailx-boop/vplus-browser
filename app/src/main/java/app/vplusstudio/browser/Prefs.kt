@@ -24,6 +24,11 @@ class Prefs(context: Context) {
         get() = p.getInt("tab_index", 0)
         set(v) = p.edit().putInt("tab_index", v).apply()
 
+    /** Text size for every page, 1.0 = 100% .. 2.0 = 200% (pinch with two fingers). */
+    var textScale: Float
+        get() = p.getFloat("text_scale", 1f)
+        set(v) = p.edit().putFloat("text_scale", v).apply()
+
     var desktopMode: Boolean
         get() = p.getBoolean("desktop", false)
         set(v) = p.edit().putBoolean("desktop", v).apply()

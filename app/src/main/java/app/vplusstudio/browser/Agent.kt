@@ -53,6 +53,8 @@ class Agent(private val a: MainActivity) {
             .put("pageScript", a.bridge.connected)
             .put("tabCount", a.tabs.size)
             .put("lastCrash", App.crashText(a).take(1500))
+            .put("textSize", Math.round(Prefs(a).textScale * 100))
+            .put("desktopMode", Prefs(a).desktopMode)
 
         "tabs" -> tabsInfo()
 
@@ -181,6 +183,22 @@ class Agent(private val a: MainActivity) {
                 settle()
                 JSONObject().put("set", name).put("method", "chooser")
             }
+        }
+
+        "mode" -> {
+            val m = c.optString("mode")
+            if (m != "desktop" && m != "mobile") throw Exception("mode must be desktop or mobile")
+            status(if (m == "desktop") "עובר למצב מחשב" else "עובר למצב נייד")
+            a.setDesktopMode(m == "desktop")
+            a.bridge.waitForPage()
+            info().put("mode", m)
+        }
+
+        "textsize" -> {
+            val pct = c.getInt("percent").coerceIn(100, 200)
+            a.applyTextScale(pct / 100f, announce = true)
+            delay(500)
+            info().put("textSize", pct)
         }
 
         "say" -> { a.say(c.getString("text")); JSONObject().put("shown", true) }
