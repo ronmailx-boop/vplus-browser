@@ -1,0 +1,206 @@
+package app.vplusstudio.browser
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.util.Base64
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
+import org.mozilla.geckoview.GeckoResult
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Executes commands that Claude Code sends through the relay.
+ * Every command gets exactly one reply: {id, ok, result} or {id, ok:false, error}.
+ */
+class Agent(private val a: MainActivity) {
+
+    private var busy = 0
+
+    fun handle(cmd: JSONObject, reply: (JSONObject) -> Unit) {
+        val id = cmd.optString("id")
+        val action = cmd.optString("action")
+        a.scope.launch {
+            busy++
+            a.setWorking(true)
+            val out = JSONObject().put("id", id)
+            try {
+                if (a.paused && action != "status") throw Exception("paused by the user (the Stop button is on)")
+                val confirmText = cmd.optString("confirm", "")
+                if (confirmText.isNotEmpty() && !ask(confirmText)) throw Exception("the user declined: $confirmText")
+                out.put("ok", true).put("result", run(action, cmd))
+            } catch (e: Exception) {
+                out.put("ok", false).put("error", e.message ?: e.toString())
+                a.showStatus("Claude: " + (e.message ?: "שגיאה"))
+            } finally {
+                busy--
+                if (busy == 0) a.setWorking(false)
+            }
+            reply(out)
+        }
+    }
+
+    private suspend fun run(action: String, c: JSONObject): JSONObject = when (action) {
+        "status" -> info().put("paused", a.paused)
+
+        "goto" -> {
+            val url = c.getString("url")
+            status("פותח " + url)
+            a.loadUrl(url)
+            a.bridge.waitForPage()
+            info()
+        }
+
+        "back" -> { status("חוזר אחורה"); a.session.goBack(); a.bridge.waitForPage(15_000); info() }
+        "forward" -> { status("קדימה"); a.session.goForward(); a.bridge.waitForPage(15_000); info() }
+        "reload" -> { status("מרענן"); a.session.reload(); a.bridge.waitForPage(); info() }
+        "wait" -> { delay(c.optLong("ms", 1000).coerceIn(0, 30_000)); a.bridge.waitForPage(10_000); info() }
+
+        "read" -> {
+            status("קורא את הדף")
+            a.bridge.call("read", JSONObject().put("maxText", c.optInt("maxText", 6000)))
+        }
+
+        "find" -> a.bridge.call("find", JSONObject().put("query", c.optString("query")))
+
+        "shot" -> { status("מצלם את המסך"); screenshot(c.optInt("maxWidth", 720)) }
+
+        "click" -> {
+            val index = c.getInt("index")
+            val loc = a.bridge.call("locate", JSONObject().put("index", index))
+            val label = loc.optString("label")
+            if (isSensitive(label) && c.optString("confirm").isEmpty() &&
+                !ask("ללחוץ על \"$label\"?")
+            ) throw Exception("the user declined clicking \"$label\"")
+            status("לוחץ על \"$label\"")
+            if (c.optBoolean("js")) a.bridge.call("jsclick", JSONObject().put("index", index))
+            else tap(loc.getDouble("x").toFloat(), loc.getDouble("y").toFloat())
+            settle()
+            info().put("clicked", label)
+        }
+
+        "tap" -> {
+            // x/y in the coordinates of the last screenshot; scale maps them back to view pixels.
+            val scale = c.optDouble("scale", 1.0).toFloat().takeIf { it > 0 } ?: 1f
+            val x = c.getDouble("x").toFloat() / scale
+            val y = c.getDouble("y").toFloat() / scale
+            if (c.optString("confirm").isEmpty() && c.optBoolean("sensitive") && !ask("ללחוץ במסך?"))
+                throw Exception("the user declined")
+            status("לוחץ במסך")
+            tap(x, y)
+            settle()
+            info()
+        }
+
+        "type" -> {
+            val index = c.getInt("index")
+            val text = c.optString("text")
+            status("מקליד")
+            val r = a.bridge.call(
+                "type",
+                JSONObject().put("index", index).put("text", text).put("append", c.optBoolean("append"))
+            )
+            if (c.optBoolean("enter")) { key("Enter"); settle() }
+            r.put("url", a.currentUrl)
+        }
+
+        "key" -> { status("מקש " + c.optString("key")); key(c.optString("key", "Enter")); settle(); info() }
+
+        "select" -> {
+            status("בוחר אפשרות")
+            a.bridge.call("select", JSONObject().put("index", c.getInt("index")).put("option", c.optString("option")))
+        }
+
+        "scroll" -> {
+            val args = JSONObject().put("dir", c.optString("dir", "down"))
+            if (c.has("index")) args.put("index", c.getInt("index"))
+            a.bridge.call("scroll", args)
+        }
+
+        "js" -> { status("מריץ בדיקה בדף"); a.bridge.call("js", JSONObject().put("code", c.getString("code")), 20_000) }
+
+        "say" -> { a.say(c.getString("text")); JSONObject().put("shown", true) }
+
+        "ask" -> JSONObject().put("approved", ask(c.getString("text")))
+
+        else -> throw Exception("unknown action: $action")
+    }
+
+    private fun info(): JSONObject = JSONObject()
+        .put("url", a.currentUrl)
+        .put("title", a.currentTitle)
+        .put("canGoBack", a.canGoBack)
+
+    private fun status(text: String) = a.showStatus("🤖 Claude: $text")
+
+    private suspend fun settle() {
+        delay(700)
+        a.bridge.waitForPage(8_000)
+    }
+
+    private suspend fun ask(text: String): Boolean = suspendCancellableCoroutine { c ->
+        a.confirmAction(text) { ok -> if (c.isActive) c.resume(ok) }
+    }
+
+    private fun isSensitive(label: String): Boolean {
+        val l = label.lowercase()
+        val en = Regex("\\b(submit|pay|purchase|buy|checkout|order|delete|remove|destroy|send|publish|deploy|transfer|revoke|disable|unsubscribe|cancel subscription|place order)\\b")
+        val he = listOf("שלח", "תשלום", "לשלם", "קנה", "רכוש", "הזמן", "מחק", "הסר", "פרסם", "בטל מנוי", "העבר")
+        return en.containsMatchIn(l) || he.any { l.contains(it) }
+    }
+
+    private suspend fun tap(x: Float, y: Float) {
+        val v = a.geckoView()
+        val t = SystemClock.uptimeMillis()
+        fun ev(action: Int, time: Long): MotionEvent {
+            val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f })
+            return MotionEvent.obtain(t, time, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        }
+        val down = ev(MotionEvent.ACTION_DOWN, t)
+        v.dispatchTouchEvent(down); down.recycle()
+        delay(70)
+        val up = ev(MotionEvent.ACTION_UP, t + 70)
+        v.dispatchTouchEvent(up); up.recycle()
+    }
+
+    private fun key(name: String) {
+        val code = when (name.lowercase()) {
+            "enter" -> KeyEvent.KEYCODE_ENTER
+            "tab" -> KeyEvent.KEYCODE_TAB
+            "escape", "esc" -> KeyEvent.KEYCODE_ESCAPE
+            "backspace" -> KeyEvent.KEYCODE_DEL
+            "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+            "up" -> KeyEvent.KEYCODE_DPAD_UP
+            "space" -> KeyEvent.KEYCODE_SPACE
+            else -> throw Exception("unsupported key $name (Enter, Tab, Escape, Backspace, Up, Down, Space)")
+        }
+        val v = a.geckoView()
+        v.requestFocus()
+        v.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        v.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    private suspend fun screenshot(maxWidth: Int): JSONObject {
+        val bmp: Bitmap = a.geckoView().capturePixels().await() ?: throw Exception("screenshot failed")
+        val scale = if (bmp.width > maxWidth) maxWidth.toFloat() / bmp.width else 1f
+        val out = if (scale < 1f)
+            Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+        else bmp
+        val buf = ByteArrayOutputStream()
+        out.compress(Bitmap.CompressFormat.JPEG, 70, buf)
+        return info()
+            .put("image", Base64.encodeToString(buf.toByteArray(), Base64.NO_WRAP))
+            .put("width", out.width).put("height", out.height).put("scale", scale.toDouble())
+    }
+}
+
+suspend fun <T> GeckoResult<T>.await(): T? = suspendCancellableCoroutine { c ->
+    accept({ v -> if (c.isActive) c.resume(v) }, { e -> if (c.isActive) c.resumeWithException(e ?: Exception("gecko error")) })
+}

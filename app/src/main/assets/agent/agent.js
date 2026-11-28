@@ -119,7 +119,7 @@
   function type(i, text, append) {
     const e = el(i);
     if ((e.type || "").toLowerCase() === "password")
-      throw new Error("password field - the user must type passwords himself");
+      throw new Error("password field - the user types passwords on the phone");
     e.scrollIntoView({ block: "center" });
     e.focus();
     if (e.isContentEditable) {
