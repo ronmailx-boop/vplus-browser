@@ -1,6 +1,7 @@
 package app.vplusstudio.browser
 
 import android.app.AlertDialog
+import android.net.Uri
 import android.widget.EditText
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
@@ -75,6 +76,16 @@ class Prompts(private val activity: MainActivity) : PromptDelegate {
                 .setOnCancelListener { r.complete(prompt.dismiss()) }
                 .show()
         }
+        return r
+    }
+
+    override fun onFilePrompt(session: GeckoSession, prompt: PromptDelegate.FilePrompt): GeckoResult<PromptResponse>? {
+        // A file Claude sent (upload command) is used instead of opening the picker.
+        activity.takePendingUpload()?.let { f ->
+            return GeckoResult.fromValue(prompt.confirm(activity, Uri.fromFile(f)))
+        }
+        val r = GeckoResult<PromptResponse>()
+        activity.pickFiles(prompt, r)
         return r
     }
 }

@@ -14,6 +14,7 @@ Usage:  python3 hands.py <command> [args]
   tap X Y                      tap at screenshot coordinates (from the last shot)
   type N "text" [--append] [--enter]
   select N "option"
+  upload FILE [N]              put a local file into the page's file input (N = input or upload button)
   key Enter|Tab|Escape|Backspace|Up|Down|Space
   scroll [down|up|top|bottom] [--index N]
   back | forward | reload | wait [MS]
@@ -99,7 +100,10 @@ def show(res):
         return 1
     r = res.get("result", res)
     if "elements" in r:
-        print(f"URL: {r.get('url')}\nTITLE: {r.get('title')}\nSCROLL: {r.get('scroll')}\n")
+        print(f"URL: {r.get('url')}\nTITLE: {r.get('title')}\nSCROLL: {r.get('scroll')}")
+        if r.get("fileInputs"):
+            print(f"FILE INPUTS: {r['fileInputs']} (use: upload FILE [N])")
+        print()
         print("ELEMENTS:\n" + (r.get("elements") or "(none)"))
         print("\nTEXT:\n" + (r.get("text") or ""))
     elif "matches" in r:
@@ -153,6 +157,18 @@ def main(argv):
         append = opt(args, "--append", flag=True)
         enter = opt(args, "--enter", flag=True)
         return show(cmd("type", index=int(args[0]), text=args[1], append=append, enter=enter, confirm=confirm or None))
+    if c == "upload":
+        import mimetypes
+        path = args[0]
+        size = os.path.getsize(path)
+        if size > 10 * 1024 * 1024:
+            print("ERROR: file is larger than 10 MB")
+            return 1
+        with open(path, "rb") as f:
+            data = base64.b64encode(f.read()).decode()
+        mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        return show(cmd("upload", name=os.path.basename(path), mime=mime, data=data,
+                        index=int(args[1]) if len(args) > 1 else None, confirm=confirm or None))
     if c == "select":
         return show(cmd("select", index=int(args[0]), option=args[1], confirm=confirm or None))
     if c == "key":

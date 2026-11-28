@@ -155,6 +155,34 @@ class Agent(private val a: MainActivity) {
 
         "js" -> { status("מריץ בדיקה בדף"); a.bridge.call("js", JSONObject().put("code", c.getString("code")), 20_000) }
 
+        "upload" -> {
+            val name = c.optString("name").ifEmpty { "file" }.replace(Regex("[^\\w.\\- ]"), "_")
+            val data = c.getString("data")
+            val dir = java.io.File(a.cacheDir, "uploads").apply { mkdirs() }
+            val file = java.io.File(dir, name)
+            file.writeBytes(Base64.decode(data, Base64.DEFAULT))
+            status("מעלה את הקובץ " + name)
+            val args = JSONObject().put("name", name).put("mime", c.optString("mime")).put("data", data)
+            if (c.has("index")) args.put("index", c.getInt("index"))
+            try {
+                // 1) put the file straight into the page's <input type=file>
+                a.bridge.call("setfile", args, 30_000).put("method", "input")
+            } catch (e: Exception) {
+                // 2) fall back to tapping the element and answering the file chooser it opens
+                if (!c.has("index")) throw Exception("could not set the file (" + e.message + "); pass the index of the upload button")
+                a.setPendingUpload(file)
+                val loc = a.bridge.call("locate", JSONObject().put("index", c.getInt("index")))
+                tap(loc.getDouble("x").toFloat(), loc.getDouble("y").toFloat())
+                delay(1500)
+                if (a.hasPendingUpload()) {
+                    a.takePendingUpload()
+                    throw Exception("no file chooser opened (" + e.message + ")")
+                }
+                settle()
+                JSONObject().put("set", name).put("method", "chooser")
+            }
+        }
+
         "say" -> { a.say(c.getString("text")); JSONObject().put("shown", true) }
 
         "ask" -> JSONObject().put("approved", ask(c.getString("text")))
