@@ -21,7 +21,7 @@ Usage:  python3 hands.py <command> [args]
   tabs                         list tabs (index, title, url; current marked)
   tab-new [URL] | tab-switch N | tab-close N
   mode desktop|mobile          switch the site version (user agent + viewport) and reload
-  zoom PERCENT                 page zoom for every site, 100..200 (the app restarts, ~2 s)
+  textsize PERCENT             text size for the current site, 100..200 (each site remembers its own)
   info                         phone-side state: session open, extension, page script connected
   recover                      reopen the browser engine and reload the last page (blank/black page)
   js "code"                    evaluate JS in the page (returns JSON)
@@ -187,7 +187,7 @@ def main(argv):
     if c == "mode":
         return show(cmd("mode", mode=args[0]))
     if c in ("zoom", "textsize"):
-        return show(cmd("zoom", percent=int(args[0])))
+        return show(cmd("textsize", percent=int(args[0])))
     if c == "info":
         return show(cmd("status"))
     if c in ("back", "forward", "reload", "recover"):

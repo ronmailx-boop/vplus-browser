@@ -87,40 +87,6 @@
         android:layout_weight="1" />
 
     <LinearLayout
-        android:id="@+id/zoomBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#F1F3F6"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="8dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/zoomText"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:textColor="#1F3A5F"
-            android:textSize="14sp" />
-
-        <Button
-            android:id="@+id/zoomApply"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:backgroundTint="#1F3A5F"
-            android:minHeight="40dp"
-            android:minWidth="0dp"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:text="החל"
-            android:textColor="#FFFFFF" />
-    </LinearLayout>
-
-    <LinearLayout
         android:id="@+id/agentBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

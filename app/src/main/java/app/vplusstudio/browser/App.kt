@@ -7,16 +7,12 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 
 class App : Application() {
     val runtime: GeckoRuntime by lazy {
-        // Page zoom ("display size" for the web): a higher display density makes every site lay out for a
-        // narrower screen, so pages grow and still fit the width. Read once at start; changing it restarts the app.
-        val zoom = Prefs(this).textScale.coerceIn(1f, 2f)
         val builder = GeckoRuntimeSettings.Builder()
             .consoleOutput(false)
             .aboutConfigEnabled(false)
             .forceUserScalableEnabled(true) // pinch-zoom also on sites that block it
-        if (zoom > 1.001f) builder.displayDensityOverride(resources.displayMetrics.density * zoom)
         val rt = GeckoRuntime.create(this, builder.build())
-        // Older versions enlarged only the font (text spilled off the screen): keep that at 100%.
+        // Text size is set per site (MainActivity.applySiteTextSize); start at 100%.
         rt.settings.setAutomaticFontSizeAdjustment(false)
         rt.settings.setFontSizeFactor(1f)
         rt

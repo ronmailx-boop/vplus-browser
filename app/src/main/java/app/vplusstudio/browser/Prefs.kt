@@ -29,6 +29,19 @@ class Prefs(context: Context) {
         get() = p.getFloat("text_scale", 1f)
         set(v) = p.edit().putFloat("text_scale", v).apply()
 
+    /** Text size per site (host without www./m.), 1.0 .. 2.0. Sites not in the map use 1.0. */
+    fun siteScale(host: String): Float {
+        val o = try { org.json.JSONObject(p.getString("site_text", "{}") ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
+        return o.optDouble(host, 1.0).toFloat()
+    }
+
+    fun setSiteScale(host: String, scale: Float) {
+        if (host.isEmpty()) return
+        val o = try { org.json.JSONObject(p.getString("site_text", "{}") ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
+        if (scale <= 1.001f) o.remove(host) else o.put(host, scale.toDouble())
+        p.edit().putString("site_text", o.toString()).apply()
+    }
+
     var desktopMode: Boolean
         get() = p.getBoolean("desktop", false)
         set(v) = p.edit().putBoolean("desktop", v).apply()

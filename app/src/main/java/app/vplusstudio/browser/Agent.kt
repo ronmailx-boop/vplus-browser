@@ -53,7 +53,8 @@ class Agent(private val a: MainActivity) {
             .put("pageScript", a.bridge.connected)
             .put("tabCount", a.tabs.size)
             .put("lastCrash", App.crashText(a).take(1500))
-            .put("zoom", Math.round(Prefs(a).textScale * 100))
+            .put("site", a.siteKey())
+            .put("textSize", Math.round(a.textScale() * 100))
             .put("desktopMode", Prefs(a).desktopMode)
 
         "tabs" -> tabsInfo()
@@ -196,9 +197,9 @@ class Agent(private val a: MainActivity) {
 
         "zoom", "textsize" -> {
             val pct = c.getInt("percent").coerceIn(100, 200)
-            // Reply first: applying a new zoom restarts the app (the connection comes back by itself).
-            a.scope.launch { delay(800); a.setPageZoom(pct / 100f) }
-            info().put("zoom", pct).put("restarting", Math.round(a.textScale() * 100) != pct)
+            a.setSiteTextSize(pct / 100f, announce = true)
+            delay(500)
+            info().put("site", a.siteKey()).put("textSize", pct)
         }
 
         "say" -> { a.say(c.getString("text")); JSONObject().put("shown", true) }
