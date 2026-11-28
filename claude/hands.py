@@ -67,7 +67,13 @@ def cmd(action, **kw):
     body = {"action": action, **{k: v for k, v in kw.items() if v is not None}}
     if "confirm" in body:
         body["timeout"] = 170
-    return call("/cmd", body)
+    # The phone may be reconnecting for a few seconds: retry while the relay says it is not connected.
+    for _ in range(6):
+        res = call("/cmd", body)
+        if not (isinstance(res, dict) and res.get("http") == 409 and "not connected" in str(res.get("error"))):
+            return res
+        time.sleep(3)
+    return res
 
 
 def opt(args, name, default=None, flag=False):
