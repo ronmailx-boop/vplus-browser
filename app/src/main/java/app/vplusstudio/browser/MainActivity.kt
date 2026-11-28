@@ -42,23 +42,35 @@ class MainActivity : Activity() {
     private lateinit var btnPause: Button
     private lateinit var agentBar: LinearLayout
 
-    lateinit var session: GeckoSession
-        private set
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    lateinit var bridge: PageBridge
+    /** One browser tab: its own Gecko session, page bridge and navigation state. */
+    inner class Tab(val session: GeckoSession) {
+        val bridge = PageBridge(this@MainActivity)
+        var url = ""
+        var title = ""
+        var canGoBack = false
+        var canGoForward = false
+        var opener: Tab? = null
+    }
+
+    val tabs = ArrayList<Tab>()
+    lateinit var current: Tab
         private set
+    private var extension: WebExtension? = null
+    private lateinit var tabCount: TextView
+
+    // The agent and the rest of the UI always act on the current tab.
+    val session: GeckoSession get() = current.session
+    val bridge: PageBridge get() = current.bridge
+    val currentUrl: String get() = current.url
+    val currentTitle: String get() = current.title
+    val canGoBack: Boolean get() = current.canGoBack
+    val canGoForward: Boolean get() = current.canGoForward
+
     private lateinit var agent: Agent
     private lateinit var relay: RelayClient
 
-    var currentUrl: String = ""
-        private set
-    var currentTitle: String = ""
-        private set
-    var canGoBack = false
-        private set
-    var canGoForward = false
-        private set
     var paused = false
         private set
 
@@ -74,12 +86,15 @@ class MainActivity : Activity() {
         btnPause = findViewById(R.id.btnPause)
         agentBar = findViewById(R.id.agentBar)
 
+        tabCount = findViewById(R.id.tabCount)
+        tabCount.setOnClickListener { showTabs() }
+
         val runtime = (application as App).runtime
-        session = GeckoSession(buildSettings())
-        bridge = PageBridge(this)
-        setupDelegates()
-        session.open(runtime)
-        gecko.setSession(session)
+        val saved = prefs.tabUrls
+        val urls = if (saved.isEmpty()) listOf(prefs.lastUrl) else saved
+        urls.forEach { u -> newTab(u, switch = false) }
+        switchTo(tabs[prefs.tabIndex.coerceIn(0, tabs.size - 1)])
+        intent?.data?.let { newTab(it.toString()) }
 
         runtime.webExtensionController
             .ensureBuiltIn("resource://android/assets/agent/", "agent@vplus.app")
@@ -108,14 +123,12 @@ class MainActivity : Activity() {
             } else false
         }
 
-        val start = intent?.data?.toString() ?: prefs.lastUrl
-        session.loadUri(start)
         if (prefs.remoteEnabled) relay.start() else onRelayState(RelayClient.State.OFF, "")
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        intent?.data?.let { session.loadUri(it.toString()) }
+        intent?.data?.let { newTab(it.toString()) }
     }
 
     override fun onResume() {
@@ -127,22 +140,26 @@ class MainActivity : Activity() {
     }
 
     /** Android may kill Gecko's content process while we are in the background: reopen and reload. */
-    fun recoverSession(reason: String) {
-        if (!session.isOpen) session.open((application as App).runtime)
-        session.loadUri(prefs.lastUrl)
-        showStatus("הדף נטען מחדש ($reason)")
+    fun recoverSession(reason: String, tab: Tab = current) {
+        if (!tab.session.isOpen) tab.session.open((application as App).runtime)
+        tab.session.loadUri(tab.url.ifEmpty { prefs.lastUrl })
+        if (tab === current) showStatus("הדף נטען מחדש ($reason)")
     }
 
     override fun onDestroy() {
         relay.stop()
         scope.cancel()
-        session.close()
+        tabs.forEach { it.session.close() }
         super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (canGoBack) session.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
+        when {
+            canGoBack -> session.goBack()
+            tabs.size > 1 -> closeTab(current)
+            else -> @Suppress("DEPRECATION") super.onBackPressed()
+        }
     }
 
     private fun buildSettings(): GeckoSessionSettings {
@@ -157,10 +174,12 @@ class MainActivity : Activity() {
     /** Switch between mobile and desktop site right away (user agent + viewport), then reload. */
     private fun applyDesktopMode() {
         val d = prefs.desktopMode
-        session.settings.userAgentMode =
-            if (d) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-        session.settings.viewportMode =
-            if (d) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        for (t in tabs) {
+            t.session.settings.userAgentMode =
+                if (d) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            t.session.settings.viewportMode =
+                if (d) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        }
         session.reload()
         Toast.makeText(this, if (d) "מצב מחשב" else "מצב נייד", Toast.LENGTH_SHORT).show()
     }
@@ -169,13 +188,124 @@ class MainActivity : Activity() {
         private set
 
     private fun attachExtension(ext: WebExtension) {
-        session.webExtensionController.setMessageDelegate(ext, bridge, "browser")
+        extension = ext
         extensionAttached = true
-        // The first page may have loaded before the extension was ready; reload so its script connects.
-        session.reload()
+        for (t in tabs) {
+            t.session.webExtensionController.setMessageDelegate(ext, t.bridge, "browser")
+            // Pages may have loaded before the extension was ready; reload so their script connects.
+            if (t.session.isOpen) t.session.reload()
+        }
     }
 
-    private fun setupDelegates() {
+    // ---- tabs ----
+
+    /** Creates a tab. With [url] == null the session is left closed (Gecko opens it for window.open). */
+    fun newTab(url: String?, switch: Boolean = true, opener: Tab? = null): Tab {
+        val tab = Tab(GeckoSession(buildSettings()))
+        tab.opener = opener
+        setupDelegates(tab)
+        extension?.let { tab.session.webExtensionController.setMessageDelegate(it, tab.bridge, "browser") }
+        val i = if (opener != null) tabs.indexOf(opener) + 1 else tabs.size
+        tabs.add(i.coerceIn(0, tabs.size), tab)
+        if (url != null) {
+            tab.session.open((application as App).runtime)
+            tab.url = url
+            tab.session.loadUri(url)
+        }
+        if (switch) switchTo(tab)
+        saveTabs()
+        return tab
+    }
+
+    fun switchTo(tab: Tab) {
+        if (!tab.session.isOpen) {
+            // Gecko is still opening a window.open() session; try again shortly.
+            gecko.postDelayed({ if (tab in tabs) switchTo(tab) }, 100)
+            return
+        }
+        if (::current.isInitialized && current !== tab) current.session.setActive(false)
+        current = tab
+        if (gecko.session !== tab.session) {
+            gecko.releaseSession()
+            gecko.setSession(tab.session)
+        }
+        tab.session.setActive(true)
+        if (!urlBar.hasFocus()) urlBar.setText(tab.url)
+        progress.visibility = View.GONE
+        updateTabCount()
+        saveTabs()
+    }
+
+    fun closeTab(tab: Tab) {
+        val i = tabs.indexOf(tab)
+        if (i < 0) return
+        tabs.removeAt(i)
+        if (tabs.isEmpty()) newTab(Prefs.HOME, switch = false)
+        if (tab === current) {
+            val next = tab.opener?.takeIf { it in tabs } ?: tabs[(i - 1).coerceAtLeast(0).coerceAtMost(tabs.size - 1)]
+            switchTo(next)
+        }
+        gecko.post { tab.session.close() }
+        updateTabCount()
+        saveTabs()
+    }
+
+    private fun updateTabCount() {
+        tabCount.text = tabs.size.toString()
+    }
+
+    private fun saveTabs() {
+        prefs.tabUrls = tabs.map { it.url }.filter { it.startsWith("http") }
+        prefs.tabIndex = tabs.filter { it.url.startsWith("http") }.indexOf(current).coerceAtLeast(0)
+    }
+
+    private fun showTabs() {
+        val dp = resources.displayMetrics.density
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(list) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("כרטיסיות (" + tabs.size + ")")
+            .setView(scroll)
+            .setPositiveButton("+ כרטיסייה חדשה") { _, _ -> newTab(Prefs.HOME); urlBar.requestFocus() }
+            .setNegativeButton("סגור", null)
+            .create()
+        for (t in tabs) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                minimumHeight = (52 * dp).toInt()
+            }
+            val label = TextView(this).apply {
+                text = (if (t === current) "● " else "") + t.title.ifEmpty { t.url.ifEmpty { "דף חדש" } }
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                textSize = 16f
+                setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
+                setOnClickListener { switchTo(t); dialog.dismiss() }
+            }
+            row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val close = TextView(this).apply {
+                text = "✕"
+                textSize = 18f
+                contentDescription = "סגור כרטיסייה"
+                setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
+                setOnClickListener {
+                    closeTab(t)
+                    dialog.dismiss()
+                    if (tabs.size > 1) showTabs()
+                }
+            }
+            row.addView(close)
+            list.addView(row)
+        }
+        dialog.show()
+    }
+
+    private fun setupDelegates(tab: Tab) {
+        val session = tab.session
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(
                 session: GeckoSession,
@@ -183,23 +313,28 @@ class MainActivity : Activity() {
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
-                currentUrl = url ?: ""
-                if (!urlBar.hasFocus()) urlBar.setText(currentUrl)
-                if (currentUrl.startsWith("http")) prefs.lastUrl = currentUrl
+                tab.url = url ?: ""
+                if (tab === current && !urlBar.hasFocus()) urlBar.setText(tab.url)
+                if (tab.url.startsWith("http")) {
+                    if (tab === current) prefs.lastUrl = tab.url
+                    saveTabs()
+                }
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                this@MainActivity.canGoBack = canGoBack
+                tab.canGoBack = canGoBack
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                this@MainActivity.canGoForward = canGoForward
+                tab.canGoForward = canGoForward
             }
 
-            // target=_blank / window.open: open in the same tab (single-tab browser for now).
+            // target=_blank / window.open: a new tab (keeps window.opener, needed by sign-in popups).
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                session.loadUri(uri)
-                return null
+                val t = newTab(null, switch = false, opener = tab)
+                t.url = uri
+                gecko.post { switchTo(t) }
+                return GeckoResult.fromValue(t.session)
             }
 
             override fun onLoadError(
@@ -207,36 +342,40 @@ class MainActivity : Activity() {
                 uri: String?,
                 error: WebRequestError,
             ): GeckoResult<String>? {
-                showStatus("הדף לא נטען (" + error.code + ")")
+                if (tab === current) showStatus("הדף לא נטען (" + error.code + ")")
                 return null
             }
         }
 
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                progress.visibility = View.VISIBLE
-                progress.progress = 5
-                bridge.onPageStart()
+                if (tab === current) {
+                    progress.visibility = View.VISIBLE
+                    progress.progress = 5
+                }
+                tab.bridge.onPageStart()
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                this@MainActivity.progress.progress = progress
+                if (tab === current) this@MainActivity.progress.progress = progress
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                progress.visibility = View.GONE
-                bridge.onPageStop()
+                if (tab === current) progress.visibility = View.GONE
+                tab.bridge.onPageStop()
             }
         }
 
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
-                currentTitle = title ?: ""
+                tab.title = title ?: ""
             }
 
-            override fun onKill(session: GeckoSession) = recoverSession("kill")
+            override fun onCloseRequest(session: GeckoSession) = closeTab(tab)
 
-            override fun onCrash(session: GeckoSession) = recoverSession("crash")
+            override fun onKill(session: GeckoSession) = recoverSession("kill", tab)
+
+            override fun onCrash(session: GeckoSession) = recoverSession("crash", tab)
         }
 
         session.promptDelegate = Prompts(this)
@@ -306,6 +445,7 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val items = arrayOf(
+            "כרטיסייה חדשה",
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
@@ -315,18 +455,19 @@ class MainActivity : Activity() {
         )
         AlertDialog.Builder(this).setItems(items) { _, which ->
             when (which) {
-                0 -> showPairing()
-                1 -> {
+                0 -> { newTab(Prefs.HOME); urlBar.requestFocus() }
+                1 -> showPairing()
+                2 -> {
                     prefs.remoteEnabled = !prefs.remoteEnabled
                     if (prefs.remoteEnabled) relay.start() else relay.stop()
                 }
-                2 -> {
+                3 -> {
                     prefs.desktopMode = !prefs.desktopMode
                     applyDesktopMode()
                 }
-                3 -> if (canGoForward) session.goForward()
-                4 -> session.loadUri(Prefs.HOME)
-                5 -> editRelayUrl()
+                4 -> if (canGoForward) session.goForward()
+                5 -> session.loadUri(Prefs.HOME)
+                6 -> editRelayUrl()
             }
         }.show()
     }

@@ -52,6 +52,29 @@ class Agent(private val a: MainActivity) {
             .put("extension", a.extensionAttached)
             .put("pageScript", a.bridge.connected)
 
+        "tabs" -> tabsInfo()
+
+        "tab_new" -> {
+            status("פותח כרטיסייה חדשה")
+            a.newTab(c.optString("url").ifEmpty { Prefs.HOME })
+            a.bridge.waitForPage()
+            tabsInfo()
+        }
+
+        "tab_switch" -> {
+            val t = a.tabs.getOrNull(c.getInt("index")) ?: throw Exception("no tab " + c.optInt("index"))
+            a.switchTo(t)
+            delay(300)
+            tabsInfo()
+        }
+
+        "tab_close" -> {
+            val t = a.tabs.getOrNull(c.getInt("index")) ?: throw Exception("no tab " + c.optInt("index"))
+            status("סוגר כרטיסייה")
+            a.closeTab(t)
+            tabsInfo()
+        }
+
         "recover" -> { a.recoverSession("Claude"); a.bridge.waitForPage(); info().put("pageScript", a.bridge.connected) }
 
         "goto" -> {
@@ -141,6 +164,16 @@ class Agent(private val a: MainActivity) {
         .put("url", a.currentUrl)
         .put("title", a.currentTitle)
         .put("canGoBack", a.canGoBack)
+        .put("tab", a.tabs.indexOf(a.current))
+        .put("tabCount", a.tabs.size)
+
+    private fun tabsInfo(): JSONObject {
+        val list = org.json.JSONArray()
+        a.tabs.forEachIndexed { i, t ->
+            list.put(JSONObject().put("index", i).put("current", t === a.current).put("title", t.title).put("url", t.url))
+        }
+        return JSONObject().put("tabs", list)
+    }
 
     private fun status(text: String) = a.showStatus("🤖 Claude: $text")
 

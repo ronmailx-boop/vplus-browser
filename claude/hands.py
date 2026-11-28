@@ -17,6 +17,8 @@ Usage:  python3 hands.py <command> [args]
   key Enter|Tab|Escape|Backspace|Up|Down|Space
   scroll [down|up|top|bottom] [--index N]
   back | forward | reload | wait [MS]
+  tabs                         list tabs (index, title, url; current marked)
+  tab-new [URL] | tab-switch N | tab-close N
   info                         phone-side state: session open, extension, page script connected
   recover                      reopen the browser engine and reload the last page (blank/black page)
   js "code"                    evaluate JS in the page (returns JSON)
@@ -158,6 +160,12 @@ def main(argv):
     if c == "scroll":
         idx = opt(args, "--index")
         return show(cmd("scroll", dir=args[0] if args else "down", index=int(idx) if idx else None))
+    if c == "tabs":
+        return show(cmd("tabs"))
+    if c == "tab-new":
+        return show(cmd("tab_new", url=args[0] if args else None))
+    if c in ("tab-switch", "tab-close"):
+        return show(cmd(c.replace("-", "_"), index=int(args[0]), confirm=confirm or None))
     if c == "info":
         return show(cmd("status"))
     if c in ("back", "forward", "reload", "recover"):
