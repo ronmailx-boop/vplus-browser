@@ -221,14 +221,14 @@
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
-        document.querySelectorAll('a[href*="/mobile/android/upsell"]').forEach(a => {
-          // Hide the fixed/sticky banner around the link if there is one close by, else just the link.
-          let target = a;
-          for (let box = a, k = 0; k < 6 && box; k++, box = box.parentElement) {
+        // The banner is a fixed bar at the bottom with a button "פתיחת האפליקציה" / "Open app" (no link).
+        const re = /^(פתיחת האפליקציה|Open app|Open the app|Use (the )?Facebook app|Open Facebook app)$/i;
+        document.querySelectorAll('button, a, div[role=button], span').forEach(e => {
+          if (!re.test((e.textContent || "").trim()) && !/\/mobile\/android\/upsell/.test(e.getAttribute("href") || "")) return;
+          for (let box = e, k = 0; k < 8 && box; k++, box = box.parentElement) {
             const pos = getComputedStyle(box).position;
-            if (pos === "fixed" || pos === "sticky") { target = box; break; }
+            if (pos === "fixed" || pos === "sticky") { box.style.setProperty("display", "none", "important"); break; }
           }
-          target.style.setProperty("display", "none", "important");
         });
       });
     };
