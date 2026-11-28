@@ -48,6 +48,7 @@ def call(path, body=None, timeout=180):
     req = urllib.request.Request(RELAY + path, data=data, method="POST" if body is not None else "GET")
     req.add_header("Authorization", "Bearer proxy-injects-the-real-token")
     req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", "vplus-hands/1.0")
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx()) as r:
             return json.loads(r.read() or b"{}")
