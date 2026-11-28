@@ -437,6 +437,18 @@ class MainActivity : Activity() {
                 tab.canGoForward = canGoForward
             }
 
+            // Links for apps (intent:, market:, tel:, mailto:, whatsapp:, fb: ...) open the matching Android app.
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<org.mozilla.geckoview.AllowOrDeny>? {
+                val uri = request.uri
+                val scheme = uri.substringBefore(':').lowercase()
+                if (scheme in WEB_SCHEMES) return null
+                openExternal(uri, session)
+                return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
+            }
+
             // target=_blank / window.open: a new tab (keeps window.opener, needed by sign-in popups).
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 val t = newTab(null, switch = false, opener = tab)
@@ -625,6 +637,38 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---- links for other apps ----
+
+    /** Opens an app link with Android; for intent: links without an installed app, loads the fallback URL. */
+    private fun openExternal(uri: String, from: GeckoSession) {
+        try {
+            val intent = if (uri.startsWith("intent:")) {
+                Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
+                    // Never let a web page target a specific (possibly private) component.
+                    component = null
+                    selector = null
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+            } else Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addCategory(Intent.CATEGORY_BROWSABLE)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(intent)
+            } catch (e: android.content.ActivityNotFoundException) {
+                val fallback = intent.getStringExtra("browser_fallback_url")
+                when {
+                    fallback != null && fallback.startsWith("http") -> from.loadUri(fallback)
+                    intent.`package` != null -> startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + intent.`package`))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    else -> Toast.makeText(this, "אין אפליקציה שיכולה לפתוח את הקישור", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "לא ניתן לפתוח את הקישור", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // ---- file upload ----
 
     private var filePrompt: Pair<GeckoSession.PromptDelegate.FilePrompt, GeckoResult<GeckoSession.PromptDelegate.PromptResponse>>? = null
@@ -707,5 +751,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_FILE = 41
+        private val WEB_SCHEMES = setOf("http", "https", "about", "data", "blob", "file", "resource", "moz-extension", "javascript")
     }
 }
