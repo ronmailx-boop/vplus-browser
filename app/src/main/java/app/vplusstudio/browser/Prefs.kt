@@ -15,6 +15,15 @@ class Prefs(context: Context) {
         get() = p.getString("last_url", HOME) ?: HOME
         set(v) = p.edit().putString("last_url", v).apply()
 
+    /** Open tabs (URLs) and the selected one, restored on the next start. */
+    var tabUrls: List<String>
+        get() = (p.getString("tabs", "") ?: "").split("\n").filter { it.isNotBlank() }
+        set(v) = p.edit().putString("tabs", v.joinToString("\n")).apply()
+
+    var tabIndex: Int
+        get() = p.getInt("tab_index", 0)
+        set(v) = p.edit().putInt("tab_index", v).apply()
+
     var desktopMode: Boolean
         get() = p.getBoolean("desktop", false)
         set(v) = p.edit().putBoolean("desktop", v).apply()
