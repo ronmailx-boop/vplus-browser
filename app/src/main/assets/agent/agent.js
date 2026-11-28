@@ -70,6 +70,7 @@
       url: location.href, title: document.title,
       scroll: { y: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight },
       elements: lines.join("\n"),
+      fileInputs: allFileInputs(document, []).length,
       text: cut(text, maxText || 6000)
     };
   }
@@ -142,6 +143,38 @@
     return { selected: clean(o.text) };
   }
 
+  function allFileInputs(root, out) {
+    root.querySelectorAll('input[type=file]').forEach(e => out.push(e));
+    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) allFileInputs(e.shadowRoot, out); });
+    return out;
+  }
+
+  function findFileInput(i) {
+    if (i === undefined || i === null) return allFileInputs(document, [])[0];
+    const e = el(i);
+    if (e.matches('input[type=file]')) return e;
+    return e.querySelector('input[type=file]') ||
+      (e.closest('form') || e.parentElement || document).querySelector('input[type=file]') ||
+      allFileInputs(document, [])[0];
+  }
+
+  // Puts a file into an <input type=file> directly (no picker), like a drag-and-drop would.
+  function setFile(m) {
+    const input = findFileInput(m.index);
+    if (!input) throw new Error("no file input found on the page");
+    const bin = atob(m.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+    const file = new File([bytes], m.name, { type: m.mime || "application/octet-stream" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    input.files = dt.files;
+    if (!input.files || input.files.length === 0) throw new Error("the page did not accept the file");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return { set: m.name, size: bytes.length, accept: input.accept || "" };
+  }
+
   function scroll(dir, i) {
     const amount = Math.round(innerHeight * 0.8) * (dir === "up" ? -1 : 1);
     if (i !== undefined && i !== null) el(i).scrollBy(0, amount);
@@ -168,6 +201,7 @@
       case "select": return select(m.index, String(m.option || ""));
       case "scroll": return scroll(m.dir || "down", m.index);
       case "find": return find(String(m.query || ""));
+      case "setfile": return setFile(m);
       case "focus": el(m.index).focus(); return { focused: label(el(m.index)) };
       case "js": {
         const r = await (0, eval)(m.code);

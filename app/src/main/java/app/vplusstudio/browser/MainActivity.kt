@@ -524,6 +524,66 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---- file upload ----
+
+    private var filePrompt: Pair<GeckoSession.PromptDelegate.FilePrompt, GeckoResult<GeckoSession.PromptDelegate.PromptResponse>>? = null
+    private var pendingUpload: java.io.File? = null
+    private var pendingUploadAt = 0L
+
+    /** A file from Claude, used by the next file chooser the page opens (within 60 s). */
+    fun setPendingUpload(f: java.io.File) {
+        pendingUpload = f
+        pendingUploadAt = System.currentTimeMillis()
+    }
+
+    fun takePendingUpload(): java.io.File? {
+        val f = pendingUpload ?: return null
+        pendingUpload = null
+        return if (System.currentTimeMillis() - pendingUploadAt < 60_000) f else null
+    }
+
+    fun hasPendingUpload() = pendingUpload != null
+
+    fun pickFiles(
+        prompt: GeckoSession.PromptDelegate.FilePrompt,
+        result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>,
+    ) {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "*/*"
+        val types = prompt.mimeTypes?.filter { it.contains('/') }.orEmpty()
+        if (types.isNotEmpty()) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+        if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE)
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        filePrompt = prompt to result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(intent, "בחר קובץ"), REQ_FILE)
+        } catch (e: Exception) {
+            filePrompt = null
+            result.complete(prompt.dismiss())
+            Toast.makeText(this, "לא נמצאה אפליקציה לבחירת קבצים", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_FILE) return
+        val (prompt, result) = filePrompt ?: return
+        filePrompt = null
+        val uris = ArrayList<Uri>()
+        data?.clipData?.let { c -> for (k in 0 until c.itemCount) uris.add(c.getItemAt(k).uri) }
+        if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+        result.complete(
+            when {
+                resultCode != RESULT_OK || uris.isEmpty() -> prompt.dismiss()
+                uris.size == 1 -> prompt.confirm(this, uris[0])
+                else -> prompt.confirm(this, uris.toTypedArray())
+            }
+        )
+    }
+
     // ---- used by Agent ----
 
     fun geckoView(): GeckoView = gecko
@@ -542,5 +602,9 @@ class MainActivity : Activity() {
 
     fun say(text: String) {
         AlertDialog.Builder(this).setTitle("הודעה מ-Claude").setMessage(text).setPositiveButton("הבנתי", null).show()
+    }
+
+    companion object {
+        private const val REQ_FILE = 41
     }
 }
