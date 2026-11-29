@@ -26,8 +26,10 @@ class PageBridge(private val activity: MainActivity) : WebExtension.MessageDeleg
     val frames: List<Frame> get() = frameList.toList()
 
     override fun onConnect(p: WebExtension.Port) {
-        val top = p.sender.isTopLevel
-        val frame = if (top) null else Frame(p, p.sender.url).also { frameList.add(it) }
+        val top = try { p.sender.isTopLevel } catch (_: Exception) { true }
+        // Pages full of ad frames: connect at most 10 frames.
+        if (!top && frameList.size >= 10) { try { p.disconnect() } catch (_: Exception) {}; return }
+        val frame = if (top) null else Frame(p, try { p.sender.url } catch (_: Exception) { "" }).also { frameList.add(it) }
         if (top) port = p
         p.setDelegate(object : WebExtension.PortDelegate {
             override fun onPortMessage(message: Any, port: WebExtension.Port) {

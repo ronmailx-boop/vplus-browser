@@ -4,8 +4,13 @@
 (() => {
   let els = [];
   const isTop = window === window.top;
-  // Tiny frames (trackers, ads pixels) are not worth a connection.
-  if (!isTop && (window.innerWidth < 60 || window.innerHeight < 30)) return;
+  // Frames: skip tiny ones (trackers, ad pixels), and sandboxed / opaque-origin or non-web frames
+  // (connecting from those crashed the engine on MDN's sandboxed examples).
+  if (!isTop) {
+    if (window.innerWidth < 60 || window.innerHeight < 30) return;
+    if (!/^https?:$/.test(location.protocol)) return;
+    try { if (window.origin === "null" || self.origin === "null") return; } catch (_) { return; }
+  }
   const port = browser.runtime.connectNative("browser");
 
   const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,' +
