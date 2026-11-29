@@ -652,6 +652,11 @@ class MainActivity : Activity() {
 
     // ---- menu ----
 
+    /** versionName from the build (0.1.<build number>), shown in the menu so the owner can tell which APK he has. */
+    val appVersion: String by lazy {
+        try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
+    }
+
     private fun showMenu() {
         val items = arrayOf(
             "כרטיסייה חדשה",
@@ -665,7 +670,7 @@ class MainActivity : Activity() {
             "דף הבית",
             "כתובת השרת",
         )
-        AlertDialog.Builder(this).setItems(items) { _, which ->
+        AlertDialog.Builder(this).setTitle("Vplus Browser · גרסה " + appVersion).setItems(items) { _, which ->
             when (which) {
                 0 -> { newTab(Prefs.HOME); urlBar.requestFocus() }
                 1 -> showPairing()
