@@ -499,6 +499,15 @@ class MainActivity : Activity() {
                 if (scheme in WEB_SCHEMES) {
                     if (isAppUpsell(uri)) {
                         if (tab === current) showStatus("נשארים בדפדפן (פתיחת האפליקציה נחסמה)")
+                        // A redirect to the "open the app" page would leave a blank tab: load the page Facebook
+                        // meant to show (curr_url), or its home page, instead.
+                        if (request.isRedirect || !request.hasUserGesture) {
+                            val target = try { Uri.parse(uri).getQueryParameter("curr_url") } catch (_: Exception) { null }
+                            val next = if (target != null && target.startsWith("https://") && !isAppUpsell(target) &&
+                                target != upsellFallbackFrom) target else "https://www.facebook.com/"
+                            upsellFallbackFrom = next
+                            gecko.post { session.loadUri(next) }
+                        }
                         return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
                     }
                     return null
@@ -848,6 +857,8 @@ class MainActivity : Activity() {
     }
 
     // ---- links for other apps ----
+
+    private var upsellFallbackFrom: String? = null
 
     private fun isAppUpsell(uri: String): Boolean {
         val u = try { Uri.parse(uri) } catch (_: Exception) { return false }
