@@ -1,9 +1,13 @@
 # PROJECT_STATE: Vplus Browser
 
 ## Current Focus
-עובד מקצה לקצה. הצעד הבא: Ron מעלה את vplus-browser.skill ל-claude.ai, מוסיפים שורה להוראות הגלובליות; אחר כך כרטיסיות.
+**29.11.2026: גרסה מלאה עובדת ומותקנת אצל Ron.** הכול ממוזג ל-main; ה-Skill `vplus-browser` מעודכן ב-claude.ai ובהוראות הגלובליות.
+יכולות: גלישה (GeckoView, התחברות Google), כרטיסיות, מצב נייד/מחשב, גודל טקסט לכל אתר, הורדות והעלאות, iframes,
+פייסבוק נשאר בדפדפן, פאנל Claude (שורה כחולה) עם כפתור "שלח הצעה ↑", ושליטה מרחוק מכל סשן ("הדפדפן פתוח").
+**הצעד הבא:** משימות אמיתיות דרך הדפדפן (Play Console, YouTube Studio, Google Cloud). אין פיצ'רים פתוחים.
 לקחים: Cloudflare חוסם User-Agent של Python-urllib; pings של OkHttp לא נענים ב-DO עם hibernation (heartbeat טקסטואלי);
-אנדרואיד הורג את תהליך התוכן של Gecko ברקע (onKill/onCrash -> recover).
+אנדרואיד הורג את תהליך התוכן של Gecko ברקע (onKill/onCrash -> recover); גודל הטקסט הוא הגדרה אחת לכל המנוע;
+חיבור מתוך iframe עם sandbox מקריס את המנוע; המסך של Ron צר (342 נקודות), ומתחת ל-320 אתרים נשברים.
 
 ## Decisions
 - מנוע GeckoView (לא WebView) כדי שהתחברות עם Google תעבוד.
@@ -20,7 +24,7 @@
 - [x] build ירוק ב-Actions (run 4: AGP 9.5.3, Gradle 9.9.3, SDK 37.2, Kotlin 2.4.21, GeckoView 161)
 - [x] בדיקת התחברות Google ב-GeckoView (Ron): עובד, כולל Cloud Console
 - [x] פריסת relay + צימוד + בדיקה מקצה לקצה (28.11: read + click + shot ב-Cloud Console)
-- [ ] Skill ב-`vplus-skills` + שורה בהוראות הגלובליות, כדי שיעבוד מכל ריפו
+- [x] Skill ב-`vplus-skills` + שורה בהוראות הגלובליות, כדי שיעבוד מכל ריפו
 - [x] כרטיסיות (28.11, נבדק מרחוק: tab-new, read, tab-switch, tab-close)
 - [x] העלאת קבצים (28.11: בורר קבצים בטלפון + פקודת upload; נבדק ב-tinypng)
 - [x] גודל טקסט **לכל אתר** בצביטה 100–200% (נשמר לפי אתר, בלי פתיחה מחדש) + פקודות mode/textsize (28.11)
