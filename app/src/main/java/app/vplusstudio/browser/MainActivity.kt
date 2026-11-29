@@ -78,6 +78,15 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
+        // With edge-to-edge (targetSdk 35+) the window no longer shrinks for the keyboard: pad the content by
+        // the larger of the system bars and the keyboard, so the bottom (Claude's send arrow) stays visible.
+        val root = findViewById<View>(android.R.id.content)
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            android.view.WindowInsets.CONSUMED
+        }
 
         gecko = findViewById(R.id.gecko)
         urlBar = findViewById(R.id.urlBar)
@@ -115,6 +124,8 @@ class MainActivity : Activity() {
         btnPause.setOnClickListener { togglePause() }
         // Tapping the blue Claude bar opens / hides the Claude Code conversation under the page.
         agentBar.setOnClickListener { toggleClaudePanel() }
+        agentBar.setOnLongClickListener { toggleBigPanel(); true }
+        agentStatus.setOnLongClickListener { toggleBigPanel(); true }
         agentStatus.setOnClickListener { toggleClaudePanel() }
         findViewById<TextView>(R.id.panelToggle).setOnClickListener { toggleClaudePanel() }
         setupTextPinch()
@@ -300,6 +311,7 @@ class MainActivity : Activity() {
     private fun attachExtension(ext: WebExtension) {
         extension = ext
         extensionAttached = true
+        claudeSession?.let { cs -> claudeBridge?.let { cs.webExtensionController.setMessageDelegate(ext, it, "browser") } }
         for (t in tabs) {
             t.session.webExtensionController.setMessageDelegate(ext, t.bridge, "browser")
             // Pages may have loaded before the extension was ready; reload so their script connects.
@@ -662,6 +674,19 @@ class MainActivity : Activity() {
     // ---- Claude panel ----
 
     private var claudeSession: GeckoSession? = null
+    var claudeBridge: PageBridge? = null
+        private set
+    private var bigPanel = false
+
+    /** Long press on the blue bar: the panel takes almost the whole screen (or back to half). */
+    private fun toggleBigPanel() {
+        if (!claudePanelOpen) toggleClaudePanel()
+        bigPanel = !bigPanel
+        val panel = findViewById<View>(R.id.claudePanel)
+        (panel.layoutParams as LinearLayout.LayoutParams).weight = if (bigPanel) 5f else 1f
+        panel.requestLayout()
+        Toast.makeText(this, if (bigPanel) "שיחה במסך כמעט מלא" else "שיחה בחצי מסך", Toast.LENGTH_SHORT).show()
+    }
 
     val claudePanelOpen: Boolean
         get() = findViewById<View>(R.id.claudePanel).visibility == View.VISIBLE
@@ -715,6 +740,13 @@ class MainActivity : Activity() {
                     if (!session.isOpen) session.open((application as App).runtime)
                     session.loadUri(prefs.claudeUrl)
                 }
+            }
+            val pb = PageBridge(this)
+            claudeBridge = pb
+            extension?.let { cs.webExtensionController.setMessageDelegate(it, pb, "browser") }
+            cs.progressDelegate = object : GeckoSession.ProgressDelegate {
+                override fun onPageStart(session: GeckoSession, url: String) = pb.onPageStart()
+                override fun onPageStop(session: GeckoSession, success: Boolean) = pb.onPageStop()
             }
             cs.open((application as App).runtime)
             cs.loadUri(prefs.claudeUrl)
@@ -826,6 +858,8 @@ class MainActivity : Activity() {
     // ---- used by Agent ----
 
     fun geckoView(): GeckoView = gecko
+
+    fun claudeView(): GeckoView = findViewById(R.id.claudeGecko)
 
     fun loadUrl(url: String) = session.loadUri(url)
 

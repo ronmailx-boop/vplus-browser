@@ -27,6 +27,7 @@ Usage:  python3 hands.py <command> [args]
   js "code"                    evaluate JS in the page (returns JSON)
   say "message"                show Ron a message on the phone
   ask "question"               yes/no dialog on the phone -> approved true/false
+--panel (any page command): act on the Claude Code panel instead of the current tab.
 Env: VPLUS_RELAY (default https://browser-relay.vplusstudio.app)
 """
 import json
@@ -68,8 +69,13 @@ def call(path, body=None, timeout=180):
         return {"ok": False, "error": f"relay unreachable: {e}"}
 
 
+PANEL = False
+
+
 def cmd(action, **kw):
     body = {"action": action, **{k: v for k, v in kw.items() if v is not None}}
+    if PANEL:
+        body["target"] = "panel"
     if "confirm" in body:
         body["timeout"] = 170
     # The phone may be reconnecting for a few seconds: retry while the relay says it is not connected.
@@ -119,6 +125,8 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
+    global PANEL
+    PANEL = opt(argv, "--panel", flag=True)
     c, args = argv[0], argv[1:]
     confirm = opt(args, "--confirm")
 
