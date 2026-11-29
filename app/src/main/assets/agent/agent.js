@@ -268,8 +268,29 @@
     fit.id = "vplus-fit";
     fit.textContent = ".tiles-shell{min-width:0 !important}html,body{min-width:0 !important;overflow-x:hidden !important}";
     (document.head || document.documentElement).appendChild(fit);
-    let btn = null;
+    let box = null, preview = null;
     let queuedS = false;
+    const insertSuggestion = (send) => {
+      const g = document.querySelector("[data-prompt-suggestion-ghost]");
+      const ed = document.querySelector('[data-testid="code-prompt-input"]');
+      const t = g ? (g.textContent || "").trim() : "";
+      if (!t || !ed) return;
+      ed.focus();
+      document.execCommand("insertText", false, t);
+      if (send) setTimeout(() => {
+        const sendBtn = [...document.querySelectorAll('button[aria-label="Send"]')].find(b => !b.disabled);
+        if (sendBtn) sendBtn.click();
+      }, 150);
+    };
+    const mkBtn = (label, bg, send) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.setAttribute("style", "background:" + bg + ";color:#fff;border:0;border-radius:16px;padding:6px 14px;" +
+        "font:600 14px sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35);margin-inline-start:6px");
+      b.addEventListener("click", ev => { ev.preventDefault(); ev.stopPropagation(); insertSuggestion(send); });
+      return b;
+    };
     const update = () => {
       if (queuedS) return;
       queuedS = true;
@@ -280,34 +301,31 @@
         const text = ghost ? (ghost.textContent || "").trim() : "";
         const empty = editor && editor.getAttribute("data-doc-empty") === "true";
         const card = editor && editor.closest('[data-cds-part="composer-card"]');
-        if (!text || !empty || !card) { if (btn) btn.style.display = "none"; return; }
-        if (!btn || !btn.isConnected) {
-          btn = document.createElement("button");
-          btn.type = "button";
-          btn.textContent = "שלח הצעה ↑";
-          btn.setAttribute("style", "position:fixed;z-index:2147483647;" +
-            "background:#E8743B;color:#fff;border:0;border-radius:16px;padding:6px 14px;font:600 14px sans-serif;white-space:nowrap;" +
-            "box-shadow:0 2px 6px rgba(0,0,0,.35)");
-          btn.addEventListener("click", ev => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            const g = document.querySelector("[data-prompt-suggestion-ghost]");
-            const ed = document.querySelector('[data-testid="code-prompt-input"]');
-            const t = g ? (g.textContent || "").trim() : "";
-            if (!t || !ed) return;
-            ed.focus();
-            document.execCommand("insertText", false, t);
-            setTimeout(() => {
-              const send = [...document.querySelectorAll('button[aria-label="Send"]')].find(b => !b.disabled);
-              if (send) send.click();
-            }, 150);
-          });
-          document.body.appendChild(btn);
+        if (!text || !empty || !card) { if (box) box.style.display = "none"; return; }
+        if (!box || !box.isConnected) {
+          box = document.createElement("div");
+          box.setAttribute("style", "position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:6px");
+          preview = document.createElement("div");
+          preview.setAttribute("style", "background:#2b2b2b;color:#eee;border:1px solid #E8743B;border-radius:12px;" +
+            "padding:8px 10px;font:14px/1.4 sans-serif;max-height:6.5em;overflow-y:auto;white-space:pre-wrap;direction:auto");
+          const row = document.createElement("div");
+          row.setAttribute("style", "display:flex");
+          row.appendChild(mkBtn("✎ ערוך", "#555", false));
+          row.appendChild(mkBtn("שלח ↑", "#E8743B", true));
+          box.appendChild(preview);
+          box.appendChild(row);
+          document.body.appendChild(box);
         }
+        // Long suggestions are cut off by the site: show the whole text above the buttons.
+        const cut = ghost.scrollWidth > ghost.clientWidth + 2 || text.length > 40;
+        preview.textContent = text;
+        preview.style.display = cut ? "block" : "none";
         const r = card.getBoundingClientRect();
-        btn.style.display = "block";
-        btn.style.top = Math.max(4, r.top - 42) + "px";
-        btn.style.left = Math.max(4, Math.min(r.right, window.innerWidth) - btn.offsetWidth - 6) + "px";
+        const w = Math.min(window.innerWidth - 12, 420);
+        box.style.display = "flex";
+        box.style.width = w + "px";
+        box.style.left = Math.max(6, Math.min(r.right, window.innerWidth) - w - 6) + "px";
+        box.style.top = Math.max(4, r.top - box.offsetHeight - 6) + "px";
       });
     };
     update();
