@@ -3,6 +3,9 @@
 "use strict";
 (() => {
   let els = [];
+  const isTop = window === window.top;
+  // Tiny frames (trackers, ads pixels) are not worth a connection.
+  if (!isTop && (window.innerWidth < 60 || window.innerHeight < 30)) return;
   const port = browser.runtime.connectNative("browser");
 
   const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,' +
@@ -94,6 +97,7 @@
     return {
       x: (r.left + r.width / 2 - ox) * scale * dpr,
       y: (r.top + r.height / 2 - oy) * scale * dpr,
+      cssX: r.left + r.width / 2, cssY: r.top + r.height / 2,
       label: label(e), tag: e.tagName.toLowerCase(), type: (e.type || "").toLowerCase()
     };
   }
@@ -175,6 +179,19 @@
     return { set: m.name, size: bytes.length, accept: input.accept || "" };
   }
 
+  function frameRects() {
+    const vv = window.visualViewport;
+    return {
+      scale: vv ? vv.scale : 1, ox: vv ? vv.offsetLeft : 0, oy: vv ? vv.offsetTop : 0,
+      dpr: window.devicePixelRatio || 1,
+      frames: [...document.querySelectorAll("iframe, frame")].map(f => {
+        const r = f.getBoundingClientRect();
+        return { src: f.src || "", name: f.name || "", left: r.left + f.clientLeft, top: r.top + f.clientTop,
+          w: f.clientWidth, h: f.clientHeight };
+      }).filter(f => f.w > 0 && f.h > 0)
+    };
+  }
+
   function scroll(dir, i) {
     const amount = Math.round(innerHeight * 0.8) * (dir === "up" ? -1 : 1);
     if (i !== undefined && i !== null) el(i).scrollBy(0, amount);
@@ -202,6 +219,8 @@
       case "scroll": return scroll(m.dir || "down", m.index);
       case "find": return find(String(m.query || ""));
       case "setfile": return setFile(m);
+      case "frames": return frameRects();
+      case "size": return { w: window.innerWidth, h: window.innerHeight, href: location.href };
       case "viewport": return { scale: window.visualViewport ? window.visualViewport.scale : 1, width: innerWidth };
       case "focus": el(m.index).focus(); return { focused: label(el(m.index)) };
       case "js": {
@@ -214,7 +233,7 @@
   }
 
   // Facebook's sticky "open the app" banner: hide it (the owner browses Facebook here, not in the app).
-  if (/(^|\.)facebook\.com$/.test(location.hostname)) {
+  if (isTop && /(^|\.)facebook\.com$/.test(location.hostname)) {
     let queued = false;
     const hideUpsell = () => {
       if (queued) return;
@@ -238,7 +257,7 @@
 
   // claude.ai/code in the Claude panel: the suggested reply is only a grey hint (the box stays empty, so the
   // send arrow is hidden on the phone web page). Show a button that puts the suggestion in the box and sends it.
-  if (/(^|\.)claude\.ai$/.test(location.hostname)) {
+  if (isTop && /(^|\.)claude\.ai$/.test(location.hostname)) {
     // With a larger text size the panel is narrower than the site's 320px minimum: let it fit the width.
     const fit = document.createElement("style");
     fit.id = "vplus-fit";

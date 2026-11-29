@@ -52,6 +52,68 @@ class Agent(private val a: MainActivity) {
         get() = if (panel) a.claudeBridge ?: throw Exception("the Claude panel is not open") else a.bridge
     private val view: org.mozilla.geckoview.GeckoView get() = if (panel) a.claudeView() else a.geckoView()
 
+    // Element numbers from the last read: the main page first, then each frame (iframe) of the page.
+    private val refs = ArrayList<Pair<org.mozilla.geckoview.WebExtension.Port?, Int>>()
+
+    /** (frame port or null for the main page, the frame's own element number) for a global number. */
+    private fun route(i: Int): Pair<org.mozilla.geckoview.WebExtension.Port?, Int> =
+        refs.getOrNull(i) ?: (null to i)
+
+    private val lineIndex = Regex("^\\[(\\d+)\\]")
+
+    /** Reads the main page and its frames and numbers all elements in one list. */
+    private suspend fun readAll(maxText: Int): JSONObject {
+        val top = bridge.call("read", JSONObject().put("maxText", maxText))
+        refs.clear()
+        val lines = StringBuilder()
+        top.optString("elements").lines().filter { it.isNotBlank() }.forEach { line ->
+            val m = lineIndex.find(line) ?: return@forEach
+            refs.add(null to m.groupValues[1].toInt())
+            lines.append(line).append('\n')
+        }
+        val texts = StringBuilder(top.optString("text"))
+        var frameNo = 0
+        for (f in bridge.frames) {
+            val r = try {
+                bridge.call("read", JSONObject().put("maxText", 1500), 4_000, f.port)
+            } catch (_: Exception) { continue }
+            val el = r.optString("elements").lines().filter { it.isNotBlank() }
+            if (el.isEmpty() && r.optString("text").isBlank()) continue
+            frameNo++
+            lines.append("--- frame ").append(frameNo).append(": ").append(r.optString("url")).append('\n')
+            el.forEach { line ->
+                val m = lineIndex.find(line) ?: return@forEach
+                lines.append("[").append(refs.size).append("]").append(line.substring(m.value.length)).append('\n')
+                refs.add(f.port to m.groupValues[1].toInt())
+            }
+            if (r.optString("text").isNotBlank()) texts.append("\n[frame ").append(frameNo).append("] ").append(r.optString("text"))
+        }
+        return top.put("elements", lines.toString().trimEnd()).put("text", texts.toString().take(maxText + 3000))
+            .put("frames", frameNo)
+    }
+
+    /** Screen pixels of an element inside a frame: its position in the frame plus the frame's place on the page. */
+    private suspend fun framePoint(port: org.mozilla.geckoview.WebExtension.Port, loc: JSONObject): Pair<Float, Float>? {
+        val size = bridge.call("size", JSONObject(), 4_000, port)
+        val href = size.optString("href")
+        val fr = bridge.call("frames")
+        val list = fr.optJSONArray("frames") ?: return null
+        var best: JSONObject? = null
+        for (k in 0 until list.length()) {
+            val f = list.getJSONObject(k)
+            if (f.optString("src") == href) { best = f; break }
+        }
+        if (best == null) for (k in 0 until list.length()) {
+            val f = list.getJSONObject(k)
+            if (Math.abs(f.optDouble("w") - size.optDouble("w")) < 2 && Math.abs(f.optDouble("h") - size.optDouble("h")) < 2) { best = f; break }
+        }
+        val f = best ?: return null
+        val scale = fr.optDouble("scale", 1.0); val dpr = fr.optDouble("dpr", 1.0)
+        val x = (f.optDouble("left") + loc.optDouble("cssX") - fr.optDouble("ox")) * scale * dpr
+        val y = (f.optDouble("top") + loc.optDouble("cssY") - fr.optDouble("oy")) * scale * dpr
+        return x.toFloat() to y.toFloat()
+    }
+
     private suspend fun run(action: String, c: JSONObject): JSONObject {
         panel = c.optString("target") == "panel"
         if (panel && !a.claudePanelOpen) throw Exception("the Claude panel is not open (tap the blue bar)")
@@ -109,7 +171,7 @@ class Agent(private val a: MainActivity) {
 
         "read" -> {
             status("קורא את הדף")
-            bridge.call("read", JSONObject().put("maxText", c.optInt("maxText", 6000)))
+            readAll(c.optInt("maxText", 6000))
         }
 
         "find" -> bridge.call("find", JSONObject().put("query", c.optString("query")))
@@ -117,17 +179,19 @@ class Agent(private val a: MainActivity) {
         "shot" -> { status("מצלם את המסך"); screenshot(c.optInt("maxWidth", 720)) }
 
         "click" -> {
-            val index = c.getInt("index")
-            val loc = bridge.call("locate", JSONObject().put("index", index))
+            val (port, li) = route(c.getInt("index"))
+            val loc = bridge.call("locate", JSONObject().put("index", li), 15_000, port)
             val label = loc.optString("label")
             if (isSensitive(label) && c.optString("confirm").isEmpty() &&
                 !ask("ללחוץ על \"$label\"?")
             ) throw Exception("the user declined clicking \"$label\"")
             status("לוחץ על \"$label\"")
-            if (c.optBoolean("js")) bridge.call("jsclick", JSONObject().put("index", index))
-            else tap(loc.getDouble("x").toFloat(), loc.getDouble("y").toFloat())
+            val point = if (port == null) loc.getDouble("x").toFloat() to loc.getDouble("y").toFloat()
+                else framePoint(port, loc)
+            if (c.optBoolean("js") || point == null) bridge.call("jsclick", JSONObject().put("index", li), 15_000, port)
+            else tap(point.first, point.second)
             settle()
-            info().put("clicked", label)
+            info().put("clicked", label).put("inFrame", port != null)
         }
 
         "tap" -> {
@@ -144,12 +208,12 @@ class Agent(private val a: MainActivity) {
         }
 
         "type" -> {
-            val index = c.getInt("index")
+            val (port, li) = route(c.getInt("index"))
             val text = c.optString("text")
             status("מקליד")
             val r = bridge.call(
                 "type",
-                JSONObject().put("index", index).put("text", text).put("append", c.optBoolean("append"))
+                JSONObject().put("index", li).put("text", text).put("append", c.optBoolean("append")), 15_000, port
             )
             if (c.optBoolean("enter")) { key("Enter"); settle() }
             r.put("url", a.currentUrl)
@@ -159,13 +223,15 @@ class Agent(private val a: MainActivity) {
 
         "select" -> {
             status("בוחר אפשרות")
-            bridge.call("select", JSONObject().put("index", c.getInt("index")).put("option", c.optString("option")))
+            val (port, li) = route(c.getInt("index"))
+            bridge.call("select", JSONObject().put("index", li).put("option", c.optString("option")), 15_000, port)
         }
 
         "scroll" -> {
             val args = JSONObject().put("dir", c.optString("dir", "down"))
-            if (c.has("index")) args.put("index", c.getInt("index"))
-            bridge.call("scroll", args)
+            var port: org.mozilla.geckoview.WebExtension.Port? = null
+            if (c.has("index")) { val rt = route(c.getInt("index")); port = rt.first; args.put("index", rt.second) }
+            bridge.call("scroll", args, 15_000, port)
         }
 
         "js" -> { status("מריץ בדיקה בדף"); bridge.call("js", JSONObject().put("code", c.getString("code")), 20_000) }
@@ -178,16 +244,19 @@ class Agent(private val a: MainActivity) {
             file.writeBytes(Base64.decode(data, Base64.DEFAULT))
             status("מעלה את הקובץ " + name)
             val args = JSONObject().put("name", name).put("mime", c.optString("mime")).put("data", data)
-            if (c.has("index")) args.put("index", c.getInt("index"))
+            val (port, li) = if (c.has("index")) route(c.getInt("index")) else (null to -1)
+            if (c.has("index")) args.put("index", li)
             try {
                 // 1) put the file straight into the page's <input type=file>
-                bridge.call("setfile", args, 30_000).put("method", "input")
+                bridge.call("setfile", args, 30_000, port).put("method", "input")
             } catch (e: Exception) {
                 // 2) fall back to tapping the element and answering the file chooser it opens
                 if (!c.has("index")) throw Exception("could not set the file (" + e.message + "); pass the index of the upload button")
                 a.setPendingUpload(file)
-                val loc = bridge.call("locate", JSONObject().put("index", c.getInt("index")))
-                tap(loc.getDouble("x").toFloat(), loc.getDouble("y").toFloat())
+                val loc = bridge.call("locate", JSONObject().put("index", li), 15_000, port)
+                val point = if (port == null) loc.getDouble("x").toFloat() to loc.getDouble("y").toFloat()
+                    else framePoint(port, loc) ?: throw Exception("could not place the frame on the screen")
+                tap(point.first, point.second)
                 delay(1500)
                 if (a.hasPendingUpload()) {
                     a.takePendingUpload()
