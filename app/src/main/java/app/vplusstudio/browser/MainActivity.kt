@@ -210,7 +210,9 @@ class MainActivity : Activity() {
 
     /** Applies the current site's text size to the engine (cheap; called on page and tab changes). */
     fun applySiteTextSize() {
-        val s = textScale().coerceIn(1f, 2f)
+        // The engine has one text size for all pages: while the Claude panel is open it must be 100%,
+        // or the conversation grows and its send button leaves the panel. Re-applied when the panel closes.
+        val s = if (claudePanelOpen) 1f else textScale().coerceIn(1f, 2f)
         if (s == appliedScale) return
         appliedScale = s
         val settings = (application as App).runtime.settings
@@ -224,7 +226,8 @@ class MainActivity : Activity() {
         val key = siteKey()
         prefs.setSiteScale(key, s)
         applySiteTextSize()
-        if (announce) Toast.makeText(this, "גודל טקסט ב-" + key + ": " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+        if (announce) Toast.makeText(this, "גודל טקסט ב-" + key + ": " + Math.round(s * 100) + "%" +
+            (if (claudePanelOpen) " (יחול כשתסגור את השיחה)" else ""), Toast.LENGTH_SHORT).show()
     }
 
     private var pinchScale = 1f
@@ -698,6 +701,7 @@ class MainActivity : Activity() {
         if (panel.visibility == View.VISIBLE) {
             panel.visibility = View.GONE
             label.text = "שיחה ▲"
+            applySiteTextSize()
             return
         }
         val view = findViewById<GeckoView>(R.id.claudeGecko)
@@ -755,6 +759,7 @@ class MainActivity : Activity() {
         }
         panel.visibility = View.VISIBLE
         label.text = "שיחה ▼"
+        applySiteTextSize()
     }
 
     // ---- links for other apps ----
