@@ -87,6 +87,25 @@
         android:layout_weight="1" />
 
     <LinearLayout
+        android:id="@+id/claudePanel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:background="#E8743B" />
+
+        <org.mozilla.geckoview.GeckoView
+            android:id="@+id/claudeGecko"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/agentBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -109,6 +128,17 @@
             android:text="Claude: לא מחובר"
             android:textColor="#FFFFFF"
             android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/panelToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="שיחה ▲"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnPause"

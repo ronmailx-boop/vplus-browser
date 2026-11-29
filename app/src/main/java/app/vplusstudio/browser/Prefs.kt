@@ -42,6 +42,11 @@ class Prefs(context: Context) {
         p.edit().putString("site_text", o.toString()).apply()
     }
 
+    /** Last Claude Code page in the panel (so it reopens the same conversation). */
+    var claudeUrl: String
+        get() = p.getString("claude_url", CLAUDE_HOME) ?: CLAUDE_HOME
+        set(v) = p.edit().putString("claude_url", v).apply()
+
     var desktopMode: Boolean
         get() = p.getBoolean("desktop", false)
         set(v) = p.edit().putBoolean("desktop", v).apply()
@@ -64,5 +69,6 @@ class Prefs(context: Context) {
     companion object {
         const val DEFAULT_RELAY = "wss://browser-relay.vplusstudio.app/phone"
         const val HOME = "https://www.google.com"
+        const val CLAUDE_HOME = "https://claude.ai/code"
     }
 }

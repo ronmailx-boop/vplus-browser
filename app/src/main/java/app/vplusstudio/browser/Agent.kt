@@ -46,7 +46,19 @@ class Agent(private val a: MainActivity) {
         }
     }
 
-    private suspend fun run(action: String, c: JSONObject): JSONObject = when (action) {
+    // "target":"panel" sends page commands (read, find, click, type, shot, js...) to the Claude panel.
+    private var panel = false
+    private val bridge: PageBridge
+        get() = if (panel) a.claudeBridge ?: throw Exception("the Claude panel is not open") else a.bridge
+    private val view: org.mozilla.geckoview.GeckoView get() = if (panel) a.claudeView() else a.geckoView()
+
+    private suspend fun run(action: String, c: JSONObject): JSONObject {
+        panel = c.optString("target") == "panel"
+        if (panel && !a.claudePanelOpen) throw Exception("the Claude panel is not open (tap the blue bar)")
+        return runAction(action, c)
+    }
+
+    private suspend fun runAction(action: String, c: JSONObject): JSONObject = when (action) {
         "status" -> info().put("paused", a.paused)
             .put("sessionOpen", a.session.isOpen)
             .put("extension", a.extensionAttached)
@@ -62,7 +74,7 @@ class Agent(private val a: MainActivity) {
         "tab_new" -> {
             status("פותח כרטיסייה חדשה")
             a.newTab(c.optString("url").ifEmpty { Prefs.HOME })
-            a.bridge.waitForPage()
+            bridge.waitForPage()
             tabsInfo()
         }
 
@@ -80,39 +92,39 @@ class Agent(private val a: MainActivity) {
             tabsInfo()
         }
 
-        "recover" -> { a.recoverSession("Claude"); a.bridge.waitForPage(); info().put("pageScript", a.bridge.connected) }
+        "recover" -> { a.recoverSession("Claude"); bridge.waitForPage(); info().put("pageScript", a.bridge.connected) }
 
         "goto" -> {
             val url = c.getString("url")
             status("פותח " + url)
             a.loadUrl(url)
-            a.bridge.waitForPage()
+            bridge.waitForPage()
             info()
         }
 
-        "back" -> { status("חוזר אחורה"); a.session.goBack(); a.bridge.waitForPage(15_000); info() }
-        "forward" -> { status("קדימה"); a.session.goForward(); a.bridge.waitForPage(15_000); info() }
-        "reload" -> { status("מרענן"); a.session.reload(); a.bridge.waitForPage(); info() }
-        "wait" -> { delay(c.optLong("ms", 1000).coerceIn(0, 30_000)); a.bridge.waitForPage(10_000); info() }
+        "back" -> { status("חוזר אחורה"); a.session.goBack(); bridge.waitForPage(15_000); info() }
+        "forward" -> { status("קדימה"); a.session.goForward(); bridge.waitForPage(15_000); info() }
+        "reload" -> { status("מרענן"); a.session.reload(); bridge.waitForPage(); info() }
+        "wait" -> { delay(c.optLong("ms", 1000).coerceIn(0, 30_000)); bridge.waitForPage(10_000); info() }
 
         "read" -> {
             status("קורא את הדף")
-            a.bridge.call("read", JSONObject().put("maxText", c.optInt("maxText", 6000)))
+            bridge.call("read", JSONObject().put("maxText", c.optInt("maxText", 6000)))
         }
 
-        "find" -> a.bridge.call("find", JSONObject().put("query", c.optString("query")))
+        "find" -> bridge.call("find", JSONObject().put("query", c.optString("query")))
 
         "shot" -> { status("מצלם את המסך"); screenshot(c.optInt("maxWidth", 720)) }
 
         "click" -> {
             val index = c.getInt("index")
-            val loc = a.bridge.call("locate", JSONObject().put("index", index))
+            val loc = bridge.call("locate", JSONObject().put("index", index))
             val label = loc.optString("label")
             if (isSensitive(label) && c.optString("confirm").isEmpty() &&
                 !ask("ללחוץ על \"$label\"?")
             ) throw Exception("the user declined clicking \"$label\"")
             status("לוחץ על \"$label\"")
-            if (c.optBoolean("js")) a.bridge.call("jsclick", JSONObject().put("index", index))
+            if (c.optBoolean("js")) bridge.call("jsclick", JSONObject().put("index", index))
             else tap(loc.getDouble("x").toFloat(), loc.getDouble("y").toFloat())
             settle()
             info().put("clicked", label)
@@ -135,7 +147,7 @@ class Agent(private val a: MainActivity) {
             val index = c.getInt("index")
             val text = c.optString("text")
             status("מקליד")
-            val r = a.bridge.call(
+            val r = bridge.call(
                 "type",
                 JSONObject().put("index", index).put("text", text).put("append", c.optBoolean("append"))
             )
@@ -147,16 +159,16 @@ class Agent(private val a: MainActivity) {
 
         "select" -> {
             status("בוחר אפשרות")
-            a.bridge.call("select", JSONObject().put("index", c.getInt("index")).put("option", c.optString("option")))
+            bridge.call("select", JSONObject().put("index", c.getInt("index")).put("option", c.optString("option")))
         }
 
         "scroll" -> {
             val args = JSONObject().put("dir", c.optString("dir", "down"))
             if (c.has("index")) args.put("index", c.getInt("index"))
-            a.bridge.call("scroll", args)
+            bridge.call("scroll", args)
         }
 
-        "js" -> { status("מריץ בדיקה בדף"); a.bridge.call("js", JSONObject().put("code", c.getString("code")), 20_000) }
+        "js" -> { status("מריץ בדיקה בדף"); bridge.call("js", JSONObject().put("code", c.getString("code")), 20_000) }
 
         "upload" -> {
             val name = c.optString("name").ifEmpty { "file" }.replace(Regex("[^\\w.\\- ]"), "_")
@@ -169,12 +181,12 @@ class Agent(private val a: MainActivity) {
             if (c.has("index")) args.put("index", c.getInt("index"))
             try {
                 // 1) put the file straight into the page's <input type=file>
-                a.bridge.call("setfile", args, 30_000).put("method", "input")
+                bridge.call("setfile", args, 30_000).put("method", "input")
             } catch (e: Exception) {
                 // 2) fall back to tapping the element and answering the file chooser it opens
                 if (!c.has("index")) throw Exception("could not set the file (" + e.message + "); pass the index of the upload button")
                 a.setPendingUpload(file)
-                val loc = a.bridge.call("locate", JSONObject().put("index", c.getInt("index")))
+                val loc = bridge.call("locate", JSONObject().put("index", c.getInt("index")))
                 tap(loc.getDouble("x").toFloat(), loc.getDouble("y").toFloat())
                 delay(1500)
                 if (a.hasPendingUpload()) {
@@ -191,7 +203,7 @@ class Agent(private val a: MainActivity) {
             if (m != "desktop" && m != "mobile") throw Exception("mode must be desktop or mobile")
             status(if (m == "desktop") "עובר למצב מחשב" else "עובר למצב נייד")
             a.setDesktopMode(m == "desktop")
-            a.bridge.waitForPage()
+            bridge.waitForPage()
             info().put("mode", m)
         }
 
@@ -228,7 +240,7 @@ class Agent(private val a: MainActivity) {
 
     private suspend fun settle() {
         delay(700)
-        a.bridge.waitForPage(8_000)
+        bridge.waitForPage(8_000)
     }
 
     private suspend fun ask(text: String): Boolean = suspendCancellableCoroutine { c ->
@@ -243,7 +255,7 @@ class Agent(private val a: MainActivity) {
     }
 
     private suspend fun tap(x: Float, y: Float) {
-        val v = a.geckoView()
+        val v = view
         val t = SystemClock.uptimeMillis()
         fun ev(action: Int, time: Long): MotionEvent {
             val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
@@ -268,7 +280,7 @@ class Agent(private val a: MainActivity) {
             "space" -> KeyEvent.KEYCODE_SPACE
             else -> throw Exception("unsupported key $name (Enter, Tab, Escape, Backspace, Up, Down, Space)")
         }
-        val v = a.geckoView()
+        val v = view
         v.requestFocus()
         v.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         v.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
@@ -276,7 +288,7 @@ class Agent(private val a: MainActivity) {
 
     private suspend fun screenshot(maxWidth: Int): JSONObject {
         val bmp: Bitmap = try {
-            a.geckoView().capturePixels().await() ?: throw Exception("screenshot failed")
+            view.capturePixels().await() ?: throw Exception("screenshot failed")
         } catch (e: Exception) {
             throw Exception("screenshot failed (" + e.message + "); the page may be blank - try the recover command")
         }

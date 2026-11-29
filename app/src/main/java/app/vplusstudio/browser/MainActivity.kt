@@ -78,6 +78,15 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
+        // With edge-to-edge (targetSdk 35+) the window no longer shrinks for the keyboard: pad the content by
+        // the larger of the system bars and the keyboard, so the bottom (Claude's send arrow) stays visible.
+        val root = findViewById<View>(android.R.id.content)
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            android.view.WindowInsets.CONSUMED
+        }
 
         gecko = findViewById(R.id.gecko)
         urlBar = findViewById(R.id.urlBar)
@@ -113,6 +122,12 @@ class MainActivity : Activity() {
         findViewById<ImageButton>(R.id.btnReload).setOnClickListener { session.reload() }
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showMenu() }
         btnPause.setOnClickListener { togglePause() }
+        // Tapping the blue Claude bar opens / hides the Claude Code conversation under the page.
+        agentBar.setOnClickListener { toggleClaudePanel() }
+        agentBar.setOnLongClickListener { toggleBigPanel(); true }
+        agentStatus.setOnLongClickListener { toggleBigPanel(); true }
+        agentStatus.setOnClickListener { toggleClaudePanel() }
+        findViewById<TextView>(R.id.panelToggle).setOnClickListener { toggleClaudePanel() }
         setupTextPinch()
         urlBar.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -158,12 +173,14 @@ class MainActivity : Activity() {
         relay.stop()
         scope.cancel()
         tabs.forEach { it.session.close() }
+        claudeSession?.close()
         super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            claudePanelOpen -> toggleClaudePanel()
             canGoBack -> session.goBack()
             tabs.size > 1 -> closeTab(current)
             else -> @Suppress("DEPRECATION") super.onBackPressed()
@@ -193,7 +210,9 @@ class MainActivity : Activity() {
 
     /** Applies the current site's text size to the engine (cheap; called on page and tab changes). */
     fun applySiteTextSize() {
-        val s = textScale().coerceIn(1f, 2f)
+        // The engine has one text size for all pages: while the Claude panel is open it must be 100%,
+        // or the conversation grows and its send button leaves the panel. Re-applied when the panel closes.
+        val s = if (claudePanelOpen) 1f else textScale().coerceIn(1f, 2f)
         if (s == appliedScale) return
         appliedScale = s
         val settings = (application as App).runtime.settings
@@ -207,7 +226,8 @@ class MainActivity : Activity() {
         val key = siteKey()
         prefs.setSiteScale(key, s)
         applySiteTextSize()
-        if (announce) Toast.makeText(this, "גודל טקסט ב-" + key + ": " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+        if (announce) Toast.makeText(this, "גודל טקסט ב-" + key + ": " + Math.round(s * 100) + "%" +
+            (if (claudePanelOpen) " (יחול כשתסגור את השיחה)" else ""), Toast.LENGTH_SHORT).show()
     }
 
     private var pinchScale = 1f
@@ -294,6 +314,7 @@ class MainActivity : Activity() {
     private fun attachExtension(ext: WebExtension) {
         extension = ext
         extensionAttached = true
+        claudeSession?.let { cs -> claudeBridge?.let { cs.webExtensionController.setMessageDelegate(ext, it, "browser") } }
         for (t in tabs) {
             t.session.webExtensionController.setMessageDelegate(ext, t.bridge, "browser")
             // Pages may have loaded before the extension was ready; reload so their script connects.
@@ -653,6 +674,94 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---- Claude panel ----
+
+    private var claudeSession: GeckoSession? = null
+    var claudeBridge: PageBridge? = null
+        private set
+    private var bigPanel = false
+
+    /** Long press on the blue bar: the panel takes almost the whole screen (or back to half). */
+    private fun toggleBigPanel() {
+        if (!claudePanelOpen) toggleClaudePanel()
+        bigPanel = !bigPanel
+        val panel = findViewById<View>(R.id.claudePanel)
+        (panel.layoutParams as LinearLayout.LayoutParams).weight = if (bigPanel) 5f else 1f
+        panel.requestLayout()
+        Toast.makeText(this, if (bigPanel) "שיחה במסך כמעט מלא" else "שיחה בחצי מסך", Toast.LENGTH_SHORT).show()
+    }
+
+    val claudePanelOpen: Boolean
+        get() = findViewById<View>(R.id.claudePanel).visibility == View.VISIBLE
+
+    /** Shows the Claude Code conversation (claude.ai/code) in the lower half; the page stays in the upper half. */
+    fun toggleClaudePanel() {
+        val panel = findViewById<View>(R.id.claudePanel)
+        val label = findViewById<TextView>(R.id.panelToggle)
+        if (panel.visibility == View.VISIBLE) {
+            panel.visibility = View.GONE
+            label.text = "שיחה ▲"
+            applySiteTextSize()
+            return
+        }
+        val view = findViewById<GeckoView>(R.id.claudeGecko)
+        if (claudeSession == null) {
+            val cs = GeckoSession(GeckoSessionSettings.Builder().build())
+            cs.promptDelegate = Prompts(this)
+            cs.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLocationChange(
+                    session: GeckoSession,
+                    url: String?,
+                    perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                    hasUserGesture: Boolean,
+                ) {
+                    val u = url ?: return
+                    if (Uri.parse(u).host?.endsWith("claude.ai") == true) prefs.claudeUrl = u
+                }
+
+                // Windows opened from the conversation (links, and the Google sign-in popup) become a browser tab
+                // that stays linked to the panel (window.opener), so a sign-in can report back and close itself.
+                override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                    val t = newTab(null, switch = false)
+                    t.url = uri
+                    gecko.post { switchTo(t) }
+                    return GeckoResult.fromValue(t.session)
+                }
+
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest,
+                ): GeckoResult<org.mozilla.geckoview.AllowOrDeny>? {
+                    val scheme = request.uri.substringBefore(':').lowercase()
+                    if (scheme in WEB_SCHEMES) return null
+                    if (request.hasUserGesture) openExternal(request.uri, session)
+                    return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
+                }
+            }
+            cs.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onKill(session: GeckoSession) { session.loadUri(prefs.claudeUrl) }
+                override fun onCrash(session: GeckoSession) {
+                    if (!session.isOpen) session.open((application as App).runtime)
+                    session.loadUri(prefs.claudeUrl)
+                }
+            }
+            val pb = PageBridge(this)
+            claudeBridge = pb
+            extension?.let { cs.webExtensionController.setMessageDelegate(it, pb, "browser") }
+            cs.progressDelegate = object : GeckoSession.ProgressDelegate {
+                override fun onPageStart(session: GeckoSession, url: String) = pb.onPageStart()
+                override fun onPageStop(session: GeckoSession, success: Boolean) = pb.onPageStop()
+            }
+            cs.open((application as App).runtime)
+            cs.loadUri(prefs.claudeUrl)
+            claudeSession = cs
+            view.setSession(cs)
+        }
+        panel.visibility = View.VISIBLE
+        label.text = "שיחה ▼"
+        applySiteTextSize()
+    }
+
     // ---- links for other apps ----
 
     private fun isAppUpsell(uri: String): Boolean {
@@ -754,6 +863,8 @@ class MainActivity : Activity() {
     // ---- used by Agent ----
 
     fun geckoView(): GeckoView = gecko
+
+    fun claudeView(): GeckoView = findViewById(R.id.claudeGecko)
 
     fun loadUrl(url: String) = session.loadUri(url)
 
