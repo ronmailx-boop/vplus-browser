@@ -10,37 +10,53 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Talks to the content script (assets/agent/agent.js) of the current page over a native port. */
 class PageBridge(private val activity: MainActivity) : WebExtension.MessageDelegate {
 
+    /** A frame inside the page (iframe) with its own copy of the page script. */
+    class Frame(val port: WebExtension.Port, var href: String)
+
     private var port: WebExtension.Port? = null
     private var portReady = CompletableDeferred<Unit>()
     private var pageLoaded = CompletableDeferred<Unit>()
-    private val pending = HashMap<Int, CompletableDeferred<JSONObject>>()
+    private val pending = HashMap<Int, Pair<CompletableDeferred<JSONObject>, WebExtension.Port>>()
     private val ids = AtomicInteger(1)
+    private val frameList = ArrayList<Frame>()
 
     val connected: Boolean get() = port != null
 
+    /** Frames of the current page whose script is connected (snapshot). */
+    val frames: List<Frame> get() = frameList.toList()
+
     override fun onConnect(p: WebExtension.Port) {
-        port = p
+        val top = try { p.sender.isTopLevel } catch (_: Exception) { true }
+        // Pages full of ad frames: connect at most 10 frames.
+        if (!top && frameList.size >= 10) { try { p.disconnect() } catch (_: Exception) {}; return }
+        val frame = if (top) null else Frame(p, try { p.sender.url } catch (_: Exception) { "" }).also { frameList.add(it) }
+        if (top) port = p
         p.setDelegate(object : WebExtension.PortDelegate {
             override fun onPortMessage(message: Any, port: WebExtension.Port) {
                 val obj = message as? JSONObject ?: return
                 if (obj.has("hello")) {
-                    if (!portReady.isCompleted) portReady.complete(Unit)
+                    if (frame != null) frame.href = obj.optString("hello", frame.href)
+                    else if (!portReady.isCompleted) portReady.complete(Unit)
                     return
                 }
                 val d = pending.remove(obj.optInt("id", -1)) ?: return
-                d.complete(obj)
+                d.first.complete(obj)
             }
 
             override fun onDisconnect(port: WebExtension.Port) {
+                if (frame != null) frameList.remove(frame)
                 if (this@PageBridge.port === port) {
                     this@PageBridge.port = null
                     portReady = CompletableDeferred()
                 }
-                pending.values.forEach { it.completeExceptionally(Exception("page changed during the command")) }
-                pending.clear()
+                val gone = pending.filter { it.value.second === port }
+                gone.forEach { (k, v) ->
+                    pending.remove(k)
+                    v.first.completeExceptionally(Exception("page changed during the command"))
+                }
             }
         })
-        if (!portReady.isCompleted) portReady.complete(Unit)
+        if (top && !portReady.isCompleted) portReady.complete(Unit)
     }
 
     fun onPageStart() {
@@ -58,15 +74,21 @@ class PageBridge(private val activity: MainActivity) : WebExtension.MessageDeleg
         delay(300)
     }
 
-    suspend fun call(op: String, args: JSONObject = JSONObject(), timeoutMs: Long = 15_000): JSONObject {
-        if (port == null) {
+    suspend fun call(
+        op: String,
+        args: JSONObject = JSONObject(),
+        timeoutMs: Long = 15_000,
+        target: WebExtension.Port? = null,
+    ): JSONObject {
+        if (target == null && port == null) {
             try { withTimeout(5_000) { portReady.await() } } catch (_: Exception) {}
         }
-        val p = port ?: throw Exception("page script not connected (about: pages and some built-in pages cannot be read)")
+        val p = target ?: port
+            ?: throw Exception("page script not connected (about: pages and some built-in pages cannot be read)")
         val id = ids.getAndIncrement()
         val msg = JSONObject(args.toString()).put("id", id).put("op", op)
         val d = CompletableDeferred<JSONObject>()
-        pending[id] = d
+        pending[id] = d to p
         p.postMessage(msg)
         val res = try { withTimeout(timeoutMs) { d.await() } } finally { pending.remove(id) }
         if (!res.optBoolean("ok")) throw Exception(res.optString("error", "page error"))
