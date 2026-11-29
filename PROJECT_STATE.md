@@ -35,4 +35,6 @@
   (באתר הנייד החץ מוסתר כשהתיבה ריקה). פקודות `--panel` נותנות לי גישה לפאנל.
 - [x] הורדות (29.11): נשמרות ב-Downloads/Vplus Browser (MediaStore), הודעה עם "פתח", רשימה בתפריט, `downloads`/`getdownload` (נבדק)
 - [x] גודל טקסט בשיחה עם Claude 100–150% (צביטה בפאנל / תפריט / `paneltext`)
-- [ ] בהמשך: iframes
+- [x] iframes (29.11): הסקריפט רץ גם בחלונות פנימיים (לא זעירים, לא sandboxed/opaque, לא about:blank, עד 10 לדף);
+  read מאחד את כולם במספור אחד; click/type/select/scroll/upload מנותבים לחלון הנכון, לחיצה במיקום מחושב (רמה אחת).
+  לקח: חיבור מתוך iframe עם sandbox (MDN) הקריס את המנוע בלי שגיאת Java. נבדק: example.org מוטמע + MDN (5 חלונות).
