@@ -22,6 +22,9 @@ Usage:  python3 hands.py <command> [args]
   tab-new [URL] | tab-switch N | tab-close N
   mode desktop|mobile          switch the site version (user agent + viewport) and reload
   textsize PERCENT             text size for the current site, 100..200 (each site remembers its own)
+  downloads                    files the browser downloaded (newest first)
+  getdownload [N] [--out FILE] copy download N (default 0 = newest) here, up to 10 MB
+  paneltext PERCENT            text size while the Claude panel is open, 100..150
   info                         phone-side state: session open, extension, page script connected
   recover                      reopen the browser engine and reload the last page (blank/black page)
   js "code"                    evaluate JS in the page (returns JSON)
@@ -196,6 +199,22 @@ def main(argv):
         return show(cmd("mode", mode=args[0]))
     if c in ("zoom", "textsize"):
         return show(cmd("textsize", percent=int(args[0])))
+    if c == "downloads":
+        return show(cmd("downloads"))
+    if c == "getdownload":
+        out = opt(args, "--out")
+        res = cmd("getdownload", index=int(args[0]) if args else 0)
+        r = res.get("result") if isinstance(res, dict) else None
+        if not r or "data" not in r:
+            return show(res)
+        os.makedirs(SHOT_DIR, exist_ok=True)
+        out = out or os.path.join(SHOT_DIR, os.path.basename(r["name"]))
+        with open(out, "wb") as f:
+            f.write(base64.b64decode(r["data"]))
+        print(f"saved {out} ({r['mime']})")
+        return 0
+    if c == "paneltext":
+        return show(cmd("paneltext", percent=int(args[0])))
     if c == "info":
         return show(cmd("status"))
     if c in ("back", "forward", "reload", "recover"):

@@ -214,6 +214,32 @@ class Agent(private val a: MainActivity) {
             info().put("site", a.siteKey()).put("textSize", pct)
         }
 
+        "downloads" -> {
+            val list = org.json.JSONArray()
+            synchronized(Downloads.recent) {
+                Downloads.recent.forEachIndexed { i, d ->
+                    list.put(JSONObject().put("index", i).put("name", d.name).put("mime", d.mime)
+                        .put("size", d.size).put("time", d.time))
+                }
+            }
+            JSONObject().put("downloads", list)
+        }
+
+        "getdownload" -> {
+            val d = synchronized(Downloads.recent) { Downloads.recent.getOrNull(c.optInt("index", 0)) }
+                ?: throw Exception("no such download")
+            if (d.size > 10L * 1024 * 1024) throw Exception("file is larger than 10 MB")
+            val bytes = a.contentResolver.openInputStream(d.uri)!!.use { it.readBytes() }
+            JSONObject().put("name", d.name).put("mime", d.mime)
+                .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        }
+
+        "paneltext" -> {
+            val pct = c.getInt("percent").coerceIn(100, 150)
+            a.setPanelTextSize(pct / 100f, announce = true)
+            JSONObject().put("panelTextSize", pct)
+        }
+
         "say" -> { a.say(c.getString("text")); JSONObject().put("shown", true) }
 
         "ask" -> JSONObject().put("approved", ask(c.getString("text")))
