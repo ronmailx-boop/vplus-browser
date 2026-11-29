@@ -239,6 +239,11 @@
   // claude.ai/code in the Claude panel: the suggested reply is only a grey hint (the box stays empty, so the
   // send arrow is hidden on the phone web page). Show a button that puts the suggestion in the box and sends it.
   if (/(^|\.)claude\.ai$/.test(location.hostname)) {
+    // With a larger text size the panel is narrower than the site's 320px minimum: let it fit the width.
+    const fit = document.createElement("style");
+    fit.id = "vplus-fit";
+    fit.textContent = ".tiles-shell{min-width:0 !important}html,body{min-width:0 !important;overflow-x:hidden !important}";
+    (document.head || document.documentElement).appendChild(fit);
     let btn = null;
     let queuedS = false;
     const update = () => {
@@ -257,7 +262,7 @@
           btn.type = "button";
           btn.textContent = "שלח הצעה ↑";
           btn.setAttribute("style", "position:fixed;z-index:2147483647;" +
-            "background:#E8743B;color:#fff;border:0;border-radius:16px;padding:6px 14px;font:600 14px sans-serif;" +
+            "background:#E8743B;color:#fff;border:0;border-radius:16px;padding:6px 14px;font:600 14px sans-serif;white-space:nowrap;" +
             "box-shadow:0 2px 6px rgba(0,0,0,.35)");
           btn.addEventListener("click", ev => {
             ev.preventDefault();
@@ -278,7 +283,7 @@
         const r = card.getBoundingClientRect();
         btn.style.display = "block";
         btn.style.top = Math.max(4, r.top - 42) + "px";
-        btn.style.left = Math.max(4, r.right - btn.offsetWidth - 6) + "px";
+        btn.style.left = Math.max(4, Math.min(r.right, window.innerWidth) - btn.offsetWidth - 6) + "px";
       });
     };
     update();
