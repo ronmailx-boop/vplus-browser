@@ -930,13 +930,39 @@ class MainActivity : Activity() {
         val uris = ArrayList<Uri>()
         data?.clipData?.let { c -> for (k in 0 until c.itemCount) uris.add(c.getItemAt(k).uri) }
         if (uris.isEmpty()) data?.data?.let { uris.add(it) }
-        result.complete(
-            when {
-                resultCode != RESULT_OK || uris.isEmpty() -> prompt.dismiss()
-                uris.size == 1 -> prompt.confirm(this, uris[0])
-                else -> prompt.confirm(this, uris.toTypedArray())
+        if (resultCode != RESULT_OK || uris.isEmpty()) { result.complete(prompt.dismiss()); return }
+        // The engine cannot read content:// links from the gallery / photo picker: copy the files to the cache first
+        // (like Firefox for Android) and hand over file:// links.
+        scope.launch {
+            val files = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.map { copyToCache(it) } }
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "לא הצלחתי לקרוא את הקובץ: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+                result.complete(prompt.dismiss()); return@launch
             }
-        )
+            result.complete(
+                if (files.size == 1) prompt.confirm(this@MainActivity, files[0])
+                else prompt.confirm(this@MainActivity, files.toTypedArray())
+            )
+        }
+    }
+
+    private fun copyToCache(uri: Uri): Uri {
+        if (uri.scheme == "file") return uri
+        var name = "file"
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+        }
+        name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
+        if (!name.contains('.')) {
+            contentResolver.getType(uri)?.let { t ->
+                android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(t)?.let { name += ".$it" }
+            }
+        }
+        val dir = java.io.File(cacheDir, "picked/" + System.currentTimeMillis()).apply { mkdirs() }
+        val out = java.io.File(dir, name)
+        contentResolver.openInputStream(uri)!!.use { input -> out.outputStream().use { input.copyTo(it) } }
+        return Uri.fromFile(out)
     }
 
     // ---- used by Agent ----
