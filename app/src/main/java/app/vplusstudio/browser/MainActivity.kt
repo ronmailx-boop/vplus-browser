@@ -118,7 +118,13 @@ class MainActivity : Activity() {
             onCommand = { cmd -> agent.handle(cmd) { reply -> relay.send(reply) } },
         )
 
-        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { if (canGoBack) session.goBack() }
+        // Same as the phone's Back: go back in the tab, or close a tab that has nothing to go back to.
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener {
+            when {
+                canGoBack -> session.goBack()
+                tabs.size > 1 -> closeTab(current)
+            }
+        }
         findViewById<ImageButton>(R.id.btnReload).setOnClickListener { session.reload() }
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showMenu() }
         btnPause.setOnClickListener { togglePause() }
