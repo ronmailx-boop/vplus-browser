@@ -113,6 +113,10 @@ class MainActivity : Activity() {
         findViewById<ImageButton>(R.id.btnReload).setOnClickListener { session.reload() }
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showMenu() }
         btnPause.setOnClickListener { togglePause() }
+        // Tapping the blue Claude bar opens / hides the Claude Code conversation under the page.
+        agentBar.setOnClickListener { toggleClaudePanel() }
+        agentStatus.setOnClickListener { toggleClaudePanel() }
+        findViewById<TextView>(R.id.panelToggle).setOnClickListener { toggleClaudePanel() }
         setupTextPinch()
         urlBar.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -158,12 +162,14 @@ class MainActivity : Activity() {
         relay.stop()
         scope.cancel()
         tabs.forEach { it.session.close() }
+        claudeSession?.close()
         super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            claudePanelOpen -> toggleClaudePanel()
             canGoBack -> session.goBack()
             tabs.size > 1 -> closeTab(current)
             else -> @Suppress("DEPRECATION") super.onBackPressed()
@@ -651,6 +657,69 @@ class MainActivity : Activity() {
             .setNeutralButton("ברירת מחדל") { _, _ -> prefs.relayUrl = Prefs.DEFAULT_RELAY; relay.restart() }
             .setNegativeButton("ביטול", null)
             .show()
+    }
+
+    // ---- Claude panel ----
+
+    private var claudeSession: GeckoSession? = null
+
+    val claudePanelOpen: Boolean
+        get() = findViewById<View>(R.id.claudePanel).visibility == View.VISIBLE
+
+    /** Shows the Claude Code conversation (claude.ai/code) in the lower half; the page stays in the upper half. */
+    fun toggleClaudePanel() {
+        val panel = findViewById<View>(R.id.claudePanel)
+        val label = findViewById<TextView>(R.id.panelToggle)
+        if (panel.visibility == View.VISIBLE) {
+            panel.visibility = View.GONE
+            label.text = "שיחה ▲"
+            return
+        }
+        val view = findViewById<GeckoView>(R.id.claudeGecko)
+        if (claudeSession == null) {
+            val cs = GeckoSession(GeckoSessionSettings.Builder().build())
+            cs.promptDelegate = Prompts(this)
+            cs.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLocationChange(
+                    session: GeckoSession,
+                    url: String?,
+                    perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                    hasUserGesture: Boolean,
+                ) {
+                    val u = url ?: return
+                    if (Uri.parse(u).host?.endsWith("claude.ai") == true) prefs.claudeUrl = u
+                }
+
+                // Links opened from the conversation go to a browser tab; the panel stays on Claude.
+                override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                    newTab(uri)
+                    return null
+                }
+
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest,
+                ): GeckoResult<org.mozilla.geckoview.AllowOrDeny>? {
+                    val scheme = request.uri.substringBefore(':').lowercase()
+                    if (scheme in WEB_SCHEMES) return null
+                    if (request.hasUserGesture) openExternal(request.uri, session)
+                    return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
+                }
+            }
+            cs.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onKill(session: GeckoSession) { session.loadUri(prefs.claudeUrl) }
+                override fun onCrash(session: GeckoSession) {
+                    if (!session.isOpen) session.open((application as App).runtime)
+                    session.loadUri(prefs.claudeUrl)
+                }
+            }
+            cs.open((application as App).runtime)
+            cs.loadUri(prefs.claudeUrl)
+            claudeSession = cs
+            view.setSession(cs)
+        }
+        panel.visibility = View.VISIBLE
+        label.text = "שיחה ▼"
     }
 
     // ---- links for other apps ----
