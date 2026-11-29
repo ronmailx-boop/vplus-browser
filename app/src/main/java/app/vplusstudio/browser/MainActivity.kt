@@ -474,6 +474,9 @@ class MainActivity : Activity() {
                 hasUserGesture: Boolean,
             ) {
                 tab.url = url ?: ""
+                // Reels, videos and shared posts stay blank on Facebook's mobile site (it does not always try to
+                // open the app, so the redirect check above can miss them): switch this tab to desktop right away.
+                if (!tab.desktopFallback && !prefs.desktopMode && isFacebookVideo(tab.url)) facebookDesktop(tab, tab.url)
                 if (tab === current && !urlBar.hasFocus()) urlBar.setText(tab.url)
                 if (tab === current) applySiteTextSize()
                 if (tab.url.startsWith("http")) {
@@ -519,12 +522,7 @@ class MainActivity : Activity() {
                 // Facebook's mobile site sends videos (Reels) only to its app, which leaves a blank tab. The desktop
                 // site shows them: switch just this tab to desktop and load the page again (once per tab).
                 if (!request.hasUserGesture && !tab.desktopFallback && siteKey(tab.url).endsWith("facebook.com")) {
-                    tab.desktopFallback = true
-                    session.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
-                    session.settings.viewportMode = GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
-                    val again = tab.url
-                    gecko.postDelayed({ session.loadUri(again) }, 300) // after Gecko has finished the denied load
-                    if (tab === current) showStatus("פייסבוק: הסרטון נפתח בתצוגת מחשב")
+                    facebookDesktop(tab, tab.url)
                     return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
                 }
                 if (request.hasUserGesture) {
@@ -651,6 +649,23 @@ class MainActivity : Activity() {
         paused = !paused
         btnPause.text = if (paused) "המשך" else "עצור"
         showStatus(if (paused) "Claude: מושהה. הוא לא יכול לבצע פעולות עד שתלחץ המשך." else "Claude: מחובר וממתין")
+    }
+
+    private fun isFacebookVideo(url: String): Boolean {
+        val u = try { Uri.parse(url) } catch (_: Exception) { return false }
+        if (u.host?.let { it == "facebook.com" || it.endsWith(".facebook.com") } != true) return false
+        val p = u.path ?: return false
+        return p.startsWith("/reel") || p.startsWith("/watch") || p.startsWith("/share/r/") || p.startsWith("/share/v/") ||
+            p == "/story.php" || p.contains("/videos/")
+    }
+
+    /** Facebook shows videos only on its desktop site: switch just this tab to desktop and load [url] again. */
+    private fun facebookDesktop(tab: Tab, url: String) {
+        tab.desktopFallback = true
+        tab.session.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+        tab.session.settings.viewportMode = GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+        gecko.postDelayed({ tab.session.loadUri(url) }, 300) // after Gecko has finished the current (denied) load
+        if (tab === current) showStatus("פייסבוק: הסרטון נפתח בתצוגת מחשב")
     }
 
     // ---- menu ----
