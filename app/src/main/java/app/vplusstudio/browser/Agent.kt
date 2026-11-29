@@ -121,7 +121,7 @@ class Agent(private val a: MainActivity) {
     }
 
     private suspend fun runAction(action: String, c: JSONObject): JSONObject = when (action) {
-        "status" -> info().put("paused", a.paused)
+        "status" -> info().put("version", a.appVersion).put("paused", a.paused)
             .put("sessionOpen", a.session.isOpen)
             .put("extension", a.extensionAttached)
             .put("pageScript", a.bridge.connected)
