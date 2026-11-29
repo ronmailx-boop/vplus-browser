@@ -236,6 +236,58 @@
     new MutationObserver(hideUpsell).observe(document.documentElement, { childList: true, subtree: true });
   }
 
+  // claude.ai/code in the Claude panel: the suggested reply is only a grey hint (the box stays empty, so the
+  // send arrow is hidden on the phone web page). Show a button that puts the suggestion in the box and sends it.
+  if (/(^|\.)claude\.ai$/.test(location.hostname)) {
+    let btn = null;
+    let queuedS = false;
+    const update = () => {
+      if (queuedS) return;
+      queuedS = true;
+      requestAnimationFrame(() => {
+        queuedS = false;
+        const ghost = document.querySelector("[data-prompt-suggestion-ghost]");
+        const editor = document.querySelector('[data-testid="code-prompt-input"]');
+        const text = ghost ? (ghost.textContent || "").trim() : "";
+        const empty = editor && editor.getAttribute("data-doc-empty") === "true";
+        const card = editor && editor.closest('[data-cds-part="composer-card"]');
+        if (!text || !empty || !card) { if (btn) btn.style.display = "none"; return; }
+        if (!btn || !btn.isConnected) {
+          btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = "שלח הצעה ↑";
+          btn.setAttribute("style", "position:fixed;z-index:2147483647;" +
+            "background:#E8743B;color:#fff;border:0;border-radius:16px;padding:6px 14px;font:600 14px sans-serif;" +
+            "box-shadow:0 2px 6px rgba(0,0,0,.35)");
+          btn.addEventListener("click", ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const g = document.querySelector("[data-prompt-suggestion-ghost]");
+            const ed = document.querySelector('[data-testid="code-prompt-input"]');
+            const t = g ? (g.textContent || "").trim() : "";
+            if (!t || !ed) return;
+            ed.focus();
+            document.execCommand("insertText", false, t);
+            setTimeout(() => {
+              const send = [...document.querySelectorAll('button[aria-label="Send"]')].find(b => !b.disabled);
+              if (send) send.click();
+            }, 150);
+          });
+          document.body.appendChild(btn);
+        }
+        const r = card.getBoundingClientRect();
+        btn.style.display = "block";
+        btn.style.top = Math.max(4, r.top - 42) + "px";
+        btn.style.left = Math.max(4, r.right - btn.offsetWidth - 6) + "px";
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    new MutationObserver(update).observe(document.documentElement,
+      { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-doc-empty"] });
+  }
+
   port.onMessage.addListener(async m => {
     try {
       port.postMessage({ id: m.id, ok: true, result: await handle(m) });
