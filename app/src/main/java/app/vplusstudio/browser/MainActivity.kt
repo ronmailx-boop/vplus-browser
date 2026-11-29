@@ -210,9 +210,9 @@ class MainActivity : Activity() {
 
     /** Applies the current site's text size to the engine (cheap; called on page and tab changes). */
     fun applySiteTextSize() {
-        // The engine has one text size for all pages: while the Claude panel is open it must be 100%,
-        // or the conversation grows and its send button leaves the panel. Re-applied when the panel closes.
-        val s = if (claudePanelOpen) 1f else textScale().coerceIn(1f, 2f)
+        // The engine has one text size for all pages: while the Claude panel is open the panel's own size
+        // (100..150%) is used, so the conversation stays usable. The site's size comes back when it closes.
+        val s = if (claudePanelOpen) prefs.panelScale.coerceIn(1f, 1.5f) else textScale().coerceIn(1f, 2f)
         if (s == appliedScale) return
         appliedScale = s
         val settings = (application as App).runtime.settings
@@ -233,31 +233,29 @@ class MainActivity : Activity() {
     private var pinchScale = 1f
 
     /**
-     * Two fingers on the page change the text size of this site (100%..200%, steps of 10%), live.
-     * One finger still goes to the page as usual.
+     * Two fingers change a text size live (steps of 10%): on the page the size of this site (100..200%),
+     * in the Claude panel the panel's size (100..150%). One finger still goes to the page as usual.
      */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun setupTextPinch() {
+    private fun attachPinch(target: View, max: Float, get: () -> Float, set: (Float, Boolean) -> Unit) {
         val detector = android.view.ScaleGestureDetector(this,
             object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
-                    pinchScale = textScale()
+                    pinchScale = get()
                     return true
                 }
 
                 override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
-                    pinchScale = (pinchScale * d.scaleFactor).coerceIn(1f, 2f)
+                    pinchScale = (pinchScale * d.scaleFactor).coerceIn(1f, max)
                     val stepped = Math.round(pinchScale * 10f) / 10f
-                    if (stepped != textScale()) setSiteTextSize(stepped, announce = false)
+                    if (stepped != get()) set(stepped, false)
                     return true
                 }
 
-                override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
-                    setSiteTextSize(textScale(), announce = true)
-                }
+                override fun onScaleEnd(d: android.view.ScaleGestureDetector) = set(get(), true)
             })
         var pinching = false
-        gecko.setOnTouchListener { v, ev ->
+        target.setOnTouchListener { v, ev ->
             detector.onTouchEvent(ev)
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_POINTER_DOWN -> if (!pinching) {
@@ -276,6 +274,30 @@ class MainActivity : Activity() {
             }
             pinching
         }
+    }
+
+    private fun setupTextPinch() {
+        attachPinch(gecko, 2f, { textScale() }, { v, announce -> setSiteTextSize(v, announce) })
+        attachPinch(findViewById(R.id.claudeGecko), 1.5f, { prefs.panelScale }, { v, announce -> setPanelTextSize(v, announce) })
+    }
+
+    /** Text size while the Claude panel is open (100..150%); it also applies to the page above meanwhile. */
+    fun setPanelTextSize(scale: Float, announce: Boolean) {
+        val s = Math.round(scale.coerceIn(1f, 1.5f) * 10f) / 10f
+        prefs.panelScale = s
+        applySiteTextSize()
+        if (announce) Toast.makeText(this, "גודל טקסט בשיחה: " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun choosePanelTextSize() {
+        val options = intArrayOf(100, 110, 120, 130, 140, 150)
+        val now = Math.round(prefs.panelScale * 100)
+        val labels = options.map { (if (now == it) "● " else "") + it + "%" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("גודל טקסט בשיחה עם Claude")
+            .setItems(labels) { _, i -> setPanelTextSize(options[i] / 100f, announce = true) }
+            .setNegativeButton("ביטול", null)
+            .show()
     }
 
     private fun chooseTextSize() {
@@ -530,6 +552,9 @@ class MainActivity : Activity() {
 
             override fun onCloseRequest(session: GeckoSession) = closeTab(tab)
 
+            override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) =
+                download(response)
+
             override fun onKill(session: GeckoSession) = recoverSession("kill", tab)
 
             override fun onCrash(session: GeckoSession) = recoverSession("crash", tab)
@@ -607,6 +632,8 @@ class MainActivity : Activity() {
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
             "גודל טקסט באתר הזה: " + Math.round(textScale() * 100) + "%",
+            "גודל טקסט בשיחה עם Claude: " + Math.round(prefs.panelScale * 100) + "%",
+            "הורדות",
             "קדימה",
             "דף הבית",
             "כתובת השרת",
@@ -624,9 +651,11 @@ class MainActivity : Activity() {
                     applyDesktopMode()
                 }
                 4 -> chooseTextSize()
-                5 -> if (canGoForward) session.goForward()
-                6 -> session.loadUri(Prefs.HOME)
-                7 -> editRelayUrl()
+                5 -> choosePanelTextSize()
+                6 -> showDownloads()
+                7 -> if (canGoForward) session.goForward()
+                8 -> session.loadUri(Prefs.HOME)
+                9 -> editRelayUrl()
             }
         }.show()
     }
@@ -739,6 +768,9 @@ class MainActivity : Activity() {
                 }
             }
             cs.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) =
+                    download(response)
+
                 override fun onKill(session: GeckoSession) { session.loadUri(prefs.claudeUrl) }
                 override fun onCrash(session: GeckoSession) {
                     if (!session.isOpen) session.open((application as App).runtime)
@@ -760,6 +792,53 @@ class MainActivity : Activity() {
         panel.visibility = View.VISIBLE
         label.text = "שיחה ▼"
         applySiteTextSize()
+    }
+
+    // ---- downloads ----
+
+    fun download(response: org.mozilla.geckoview.WebResponse) {
+        showStatus("מוריד קובץ…")
+        scope.launch {
+            try {
+                val item = Downloads.save(this@MainActivity, response)
+                showStatus("הורד: " + item.name)
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("הקובץ ירד")
+                    .setMessage(item.name + " (" + Downloads.sizeText(item.size) + ")\nבתיקייה Downloads/Vplus Browser")
+                    .setPositiveButton("פתח") { _, _ -> openDownload(item) }
+                    .setNegativeButton("סגור", null)
+                    .show()
+            } catch (e: Exception) {
+                showStatus("ההורדה נכשלה")
+                Toast.makeText(this@MainActivity, "ההורדה נכשלה: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openDownload(item: Downloads.Item) {
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, item.mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "אין אפליקציה שיכולה לפתוח את הקובץ", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showDownloads() {
+        val items = synchronized(Downloads.recent) { Downloads.recent.toList() }
+        if (items.isEmpty()) {
+            Toast.makeText(this, "עוד לא הורדו קבצים (הם נשמרים ב-Downloads/Vplus Browser)", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("הורדות")
+            .setItems(items.map { it.name + "  (" + Downloads.sizeText(it.size) + ")" }.toTypedArray()) { _, i ->
+                openDownload(items[i])
+            }
+            .setNegativeButton("סגור", null)
+            .show()
     }
 
     // ---- links for other apps ----

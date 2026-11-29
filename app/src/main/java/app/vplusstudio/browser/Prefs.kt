@@ -47,6 +47,11 @@ class Prefs(context: Context) {
         get() = p.getString("claude_url", CLAUDE_HOME) ?: CLAUDE_HOME
         set(v) = p.edit().putString("claude_url", v).apply()
 
+    /** Text size while the Claude panel is open, 1.0 .. 1.5. */
+    var panelScale: Float
+        get() = p.getFloat("panel_scale", 1f)
+        set(v) = p.edit().putFloat("panel_scale", v).apply()
+
     var desktopMode: Boolean
         get() = p.getBoolean("desktop", false)
         set(v) = p.edit().putBoolean("desktop", v).apply()
