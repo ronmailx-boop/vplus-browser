@@ -690,10 +690,13 @@ class MainActivity : Activity() {
                     if (Uri.parse(u).host?.endsWith("claude.ai") == true) prefs.claudeUrl = u
                 }
 
-                // Links opened from the conversation go to a browser tab; the panel stays on Claude.
+                // Windows opened from the conversation (links, and the Google sign-in popup) become a browser tab
+                // that stays linked to the panel (window.opener), so a sign-in can report back and close itself.
                 override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                    newTab(uri)
-                    return null
+                    val t = newTab(null, switch = false)
+                    t.url = uri
+                    gecko.post { switchTo(t) }
+                    return GeckoResult.fromValue(t.session)
                 }
 
                 override fun onLoadRequest(
