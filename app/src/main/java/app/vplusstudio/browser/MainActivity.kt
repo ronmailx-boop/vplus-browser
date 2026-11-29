@@ -82,6 +82,9 @@ class MainActivity : Activity() {
         // With edge-to-edge (targetSdk 35+) the window no longer shrinks for the keyboard: pad the content by
         // the larger of the system bars and the keyboard, so the bottom (Claude's send arrow) stays visible.
         val root = findViewById<View>(android.R.id.content)
+        // Edge-to-edge ignores statusBarColor: paint the strip behind the status bar (and navigation bar) dark blue,
+        // so the phone's white clock and icons stay visible instead of white on white.
+        root.setBackgroundColor(0xFF1F3A5F.toInt())
         root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
