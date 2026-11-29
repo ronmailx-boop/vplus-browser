@@ -50,7 +50,7 @@ class Agent(private val a: MainActivity) {
     private var panel = false
     private val bridge: PageBridge
         get() = if (panel) a.claudeBridge ?: throw Exception("the Claude panel is not open") else a.bridge
-    private val view: org.mozilla.geckoview.GeckoView get() = if (panel) a.claudeView() else view
+    private val view: org.mozilla.geckoview.GeckoView get() = if (panel) a.claudeView() else a.geckoView()
 
     private suspend fun run(action: String, c: JSONObject): JSONObject {
         panel = c.optString("target") == "panel"
