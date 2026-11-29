@@ -52,6 +52,7 @@ class MainActivity : Activity() {
         var canGoBack = false
         var canGoForward = false
         var opener: Tab? = null
+        var desktopFallback = false
     }
 
     val tabs = ArrayList<Tab>()
@@ -511,6 +512,17 @@ class MainActivity : Activity() {
                         return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
                     }
                     return null
+                }
+                // Facebook's mobile site sends videos (Reels) only to its app, which leaves a blank tab. The desktop
+                // site shows them: switch just this tab to desktop and load the page again (once per tab).
+                if (!request.hasUserGesture && !tab.desktopFallback && siteKey(tab.url).endsWith("facebook.com")) {
+                    tab.desktopFallback = true
+                    session.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                    session.settings.viewportMode = GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                    val again = tab.url
+                    gecko.post { session.loadUri(again) }
+                    if (tab === current) showStatus("פייסבוק: הסרטון נפתח בתצוגת מחשב")
+                    return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
                 }
                 if (request.hasUserGesture) {
                     if (scheme in DIRECT_SCHEMES) openExternal(uri, session)
