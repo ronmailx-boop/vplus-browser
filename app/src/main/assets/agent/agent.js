@@ -238,6 +238,19 @@
   }
 
   // Facebook's sticky "open the app" banner: hide it (the owner browses Facebook here, not in the app).
+  // The text size changes the CSS pixel size (devicePixelRatio) and so the page width. Some sites (Facebook)
+  // keep their old width when that happens: tell the page it was resized, a few times while the engine settles.
+  if (isTop) {
+    const watchDpr = () => {
+      const mq = window.matchMedia("(resolution: " + window.devicePixelRatio + "dppx)");
+      mq.addEventListener("change", () => {
+        [50, 400, 1200].forEach(t => setTimeout(() => window.dispatchEvent(new Event("resize")), t));
+        watchDpr();
+      }, { once: true });
+    };
+    watchDpr();
+  }
+
   if (isTop && /(^|\.)facebook\.com$/.test(location.hostname)) {
     let queued = false;
     const hideUpsell = () => {
