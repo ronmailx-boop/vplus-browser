@@ -520,7 +520,7 @@ class MainActivity : Activity() {
                     session.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                     session.settings.viewportMode = GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
                     val again = tab.url
-                    gecko.post { session.loadUri(again) }
+                    gecko.postDelayed({ session.loadUri(again) }, 300) // after Gecko has finished the denied load
                     if (tab === current) showStatus("פייסבוק: הסרטון נפתח בתצוגת מחשב")
                     return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
                 }
