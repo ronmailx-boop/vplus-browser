@@ -22,6 +22,7 @@ Usage:  python3 hands.py <command> [args]
   tab-new [URL] | tab-switch N | tab-close N
   mode desktop|mobile          switch the site version (user agent + viewport) and reload
   textsize PERCENT             text size for the current site, 100..200 (each site remembers its own)
+  hideads                      hide the ads on the current page (and new ones while it stays open)
   downloads                    files the browser downloaded (newest first)
   getdownload [N] [--out FILE] copy download N (default 0 = newest) here, up to 10 MB
   paneltext PERCENT            text size while the Claude panel is open, 100..150
@@ -199,6 +200,8 @@ def main(argv):
         return show(cmd("mode", mode=args[0]))
     if c in ("zoom", "textsize"):
         return show(cmd("textsize", percent=int(args[0])))
+    if c == "hideads":
+        return show(cmd("hideads"))
     if c == "downloads":
         return show(cmd("downloads"))
     if c == "getdownload":

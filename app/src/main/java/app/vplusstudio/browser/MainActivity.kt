@@ -821,6 +821,7 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val items = arrayOf(
+            "🚫 הסתר פרסומות בדף",
             "כרטיסייה חדשה",
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
@@ -834,24 +835,40 @@ class MainActivity : Activity() {
         )
         AlertDialog.Builder(this).setTitle("Vplus Browser · גרסה " + appVersion).setItems(items) { _, which ->
             when (which) {
-                0 -> captureThumb { newTab(Prefs.HOME); urlBar.requestFocus() }
-                1 -> showPairing()
-                2 -> {
+                0 -> hideAds()
+                1 -> captureThumb { newTab(Prefs.HOME); urlBar.requestFocus() }
+                2 -> showPairing()
+                3 -> {
                     prefs.remoteEnabled = !prefs.remoteEnabled
                     if (prefs.remoteEnabled) relay.start() else relay.stop()
                 }
-                3 -> {
+                4 -> {
                     prefs.desktopMode = !prefs.desktopMode
                     applyDesktopMode()
                 }
-                4 -> chooseTextSize()
-                5 -> choosePanelTextSize()
-                6 -> showDownloads()
-                7 -> if (canGoForward) session.goForward()
-                8 -> session.loadUri(Prefs.HOME)
-                9 -> editRelayUrl()
+                5 -> chooseTextSize()
+                6 -> choosePanelTextSize()
+                7 -> showDownloads()
+                8 -> if (canGoForward) session.goForward()
+                9 -> session.loadUri(Prefs.HOME)
+                10 -> editRelayUrl()
             }
         }.show()
+    }
+
+    /** Hides the ads on the current page (and new ones while it stays open), only when the owner asks. */
+    private fun hideAds() {
+        scope.launch {
+            try {
+                val r = bridge.call("hideads", org.json.JSONObject(), 10_000)
+                val n = r.optInt("total")
+                Toast.makeText(this@MainActivity,
+                    if (n > 0) "הוסתרו $n פרסומות. גם פרסומות חדשות בדף הזה יוסתרו." else "לא נמצאו פרסומות מוכרות בדף",
+                    Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "לא הצלחתי להסתיר פרסומות בדף הזה", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun showPairing() {

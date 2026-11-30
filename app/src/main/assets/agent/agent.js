@@ -214,6 +214,65 @@
     return { matches: hits.join("\n") || "(no interactive element matches)" };
   }
 
+  // ---- Hide ads (only when the owner asks: menu "הסתר פרסומות בדף") ----
+  const AD_SELECTORS = [
+    "ins.adsbygoogle", "[id^='div-gpt-ad']", "[id^='google_ads']", "[id^='gpt-']", "[data-google-query-id]",
+    "iframe[src*='doubleclick.net']", "iframe[src*='googlesyndication']", "iframe[id^='google_ads_iframe']",
+    "iframe[src*='amazon-adsystem']", "iframe[src*='criteo']", "iframe[src*='teads']", "iframe[src*='adnxs']",
+    "[id*='taboola' i]", "[class*='taboola' i]", "[id*='outbrain' i]", "[class*='outbrain' i]",
+    "[class~='ad']", "[class~='ads']", "[class~='advert']", "[class~='advertisement']", "[class~='banner-ad']",
+    "[class*='ad-container' i]", "[class*='ad-slot' i]", "[class*='adslot' i]", "[class*='adunit' i]",
+    "[class*='adBox']", "[class*='AdBox']", "[class*='-ad-wrap']", "[id^='ad-']", "[id^='ad_']", "[id^='ads-']",
+    "[id^='ads_']", "[aria-label='advertisement' i]", "[aria-label='פרסומת']", "[data-ad]", "[data-ad-slot]",
+    "[data-testid*='ad-slot' i]", "[id*='dfp' i]", "[class*='dfp' i]", "[id*='commercial' i]", "[class*='commercial' i]"
+  ];
+  const AD_LABEL = /^(פרסומת|פרסום|ממומן|advertisement|ad|ads|sponsored|תוכן שיווקי|תוכן ממומן)$/i;
+  let adsHidden = 0, adsObserver = null;
+  function adContainer(e) {
+    // Hide the whole empty box around the ad, not only the ad itself.
+    let top = e;
+    for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      const t = (p.innerText || "").trim();
+      if (t && !AD_LABEL.test(t)) break;
+      if (p.getBoundingClientRect().height > innerHeight * 0.9) break;
+      top = p;
+    }
+    return top;
+  }
+  function hideAdsNow() {
+    let n = 0;
+    for (const sel of AD_SELECTORS) {
+      let list;
+      try { list = document.querySelectorAll(sel); } catch (_) { continue; }
+      for (const e of list) {
+        if (e.dataset.vplusAd || e === document.body || e.closest("[data-vplus-ad]")) continue;
+        // Skip big content blocks that merely have "ad" in a class name (articles, page wrappers).
+        const t = (e.innerText || "").trim();
+        if (e.tagName !== "IFRAME" && e.tagName !== "INS" && t.length > 400) continue;
+        const box = adContainer(e);
+        box.dataset.vplusAd = "1";
+        box.style.setProperty("display", "none", "important");
+        n++;
+      }
+    }
+    adsHidden += n;
+    return n;
+  }
+  function hideAds() {
+    const n = hideAdsNow();
+    // Ads keep loading while scrolling: keep hiding new ones on this page.
+    if (!adsObserver) {
+      let queued = false;
+      adsObserver = new MutationObserver(() => {
+        if (queued) return;
+        queued = true;
+        setTimeout(() => { queued = false; hideAdsNow(); }, 500);
+      });
+      adsObserver.observe(document.documentElement, { childList: true, subtree: true });
+    }
+    return { hidden: n, total: adsHidden };
+  }
+
   async function handle(m) {
     switch (m.op) {
       case "read": return read(m.maxText);
@@ -232,6 +291,7 @@
         const r = await (0, eval)(m.code);
         return { value: r === undefined ? null : JSON.parse(JSON.stringify(r)) };
       }
+      case "hideads": return hideAds();
       case "ping": return { url: location.href };
       default: throw new Error("unknown op " + m.op);
     }
