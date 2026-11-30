@@ -278,6 +278,13 @@
     }
     return { hidden: n, total: adsHidden };
   }
+  function showAds() {
+    if (adsObserver) { adsObserver.disconnect(); adsObserver = null; }
+    const list = document.querySelectorAll("[data-vplus-ad]");
+    for (const e of list) { e.style.removeProperty("display"); delete e.dataset.vplusAd; }
+    adsHidden = 0;
+    return { shown: list.length };
+  }
 
   async function handle(m) {
     switch (m.op) {
@@ -298,6 +305,7 @@
         return { value: r === undefined ? null : JSON.parse(JSON.stringify(r)) };
       }
       case "hideads": return hideAds();
+      case "showads": return showAds();
       case "ping": return { url: location.href };
       default: throw new Error("unknown op " + m.op);
     }

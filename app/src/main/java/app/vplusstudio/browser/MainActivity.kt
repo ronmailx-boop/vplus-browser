@@ -410,6 +410,8 @@ class MainActivity : Activity() {
         val tab = Tab(GeckoSession(buildSettings()))
         tab.opener = opener
         setupDelegates(tab)
+        // Ads off everywhere: every new page of this tab hides its ads as soon as its script connects.
+        tab.bridge.onTopReady = { if (prefs.hideAds) scope.launch { try { tab.bridge.call("hideads", org.json.JSONObject(), 10_000) } catch (_: Exception) {} } }
         extension?.let { tab.session.webExtensionController.setMessageDelegate(it, tab.bridge, "browser") }
         val i = if (opener != null) tabs.indexOf(opener) + 1 else tabs.size
         tabs.add(i.coerceIn(0, tabs.size), tab)
@@ -821,7 +823,7 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val items = arrayOf(
-            "🚫 הסתר פרסומות בדף",
+            if (prefs.hideAds) "✓ פרסומות מוסתרות בכל האתרים (לביטול)" else "🚫 הסתר פרסומות בכל האתרים",
             "כרטיסייה חדשה",
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
@@ -856,18 +858,22 @@ class MainActivity : Activity() {
         }.show()
     }
 
-    /** Hides the ads on the current page (and new ones while it stays open), only when the owner asks. */
+    /** Turns ad hiding on or off for every site and page (stays until the owner turns it off). */
     private fun hideAds() {
+        val on = !prefs.hideAds
+        prefs.hideAds = on
         scope.launch {
-            try {
-                val r = bridge.call("hideads", org.json.JSONObject(), 10_000)
-                val n = r.optInt("total")
-                Toast.makeText(this@MainActivity,
-                    if (n > 0) "הוסתרו $n פרסומות. גם פרסומות חדשות בדף הזה יוסתרו." else "לא נמצאו פרסומות מוכרות בדף",
-                    Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, "לא הצלחתי להסתיר פרסומות בדף הזה", Toast.LENGTH_SHORT).show()
+            var n = 0
+            for (t in tabs.toList()) {
+                try {
+                    val r = t.bridge.call(if (on) "hideads" else "showads", org.json.JSONObject(), 10_000)
+                    if (t === current) n = r.optInt("total")
+                } catch (_: Exception) {
+                }
             }
+            Toast.makeText(this@MainActivity,
+                if (on) "פרסומות מוסתרות בכל האתרים" + (if (n > 0) " (בדף הזה: $n)" else "") + ". לביטול: שוב בתפריט."
+                else "הפרסומות חזרו", Toast.LENGTH_LONG).show()
         }
     }
 
