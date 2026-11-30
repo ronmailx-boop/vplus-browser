@@ -132,6 +132,7 @@ class Agent(private val a: MainActivity) {
             .put("desktopMode", Prefs(a).desktopMode)
 
         "tabs" -> tabsInfo()
+        "hideads" -> info().put("ads", bridge.call("hideads", JSONObject(), 10_000))
 
         "tab_new" -> {
             status("פותח כרטיסייה חדשה")
