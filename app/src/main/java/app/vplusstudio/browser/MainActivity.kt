@@ -235,6 +235,28 @@ class MainActivity : Activity() {
         val settings = (application as App).runtime.settings
         settings.setAutomaticFontSizeAdjustment(false)
         settings.setFontSizeFactor(s)
+        refitPage()
+    }
+
+    /**
+     * The text size changes the CSS pixel size, but Gecko keeps the old zoom of a zoomed-out page (Gmail's desktop
+     * site, Facebook), which then fills only part of the width. A width change makes it fit the page again, as after
+     * rotating the phone: narrow the page view by one pixel for a moment.
+     */
+    private fun refitPage() {
+        if (!::gecko.isInitialized) return
+        gecko.postDelayed({
+            val lp = gecko.layoutParams
+            val w = gecko.width
+            if (w <= 1) return@postDelayed
+            val old = lp.width
+            lp.width = w - 1
+            gecko.layoutParams = lp
+            gecko.postDelayed({
+                lp.width = old
+                gecko.layoutParams = lp
+            }, 200)
+        }, 300)
     }
 
     /** Sets the text size of the current site (1.0..2.0) and applies it right away. */
