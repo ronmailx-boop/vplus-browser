@@ -22,6 +22,9 @@ class PageBridge(private val activity: MainActivity) : WebExtension.MessageDeleg
 
     val connected: Boolean get() = port != null
 
+    /** Called on the UI thread each time the page's top-frame script connects (a new page). */
+    var onTopReady: (() -> Unit)? = null
+
     /** Frames of the current page whose script is connected (snapshot). */
     val frames: List<Frame> get() = frameList.toList()
 
@@ -57,6 +60,7 @@ class PageBridge(private val activity: MainActivity) : WebExtension.MessageDeleg
             }
         })
         if (top && !portReady.isCompleted) portReady.complete(Unit)
+        if (top) onTopReady?.invoke()
     }
 
     fun onPageStart() {
