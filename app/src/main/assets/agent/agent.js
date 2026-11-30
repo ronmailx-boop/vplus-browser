@@ -281,27 +281,31 @@
     adsHidden += n;
     return n;
   }
-  // YouTube plays its ads inside the player: mute them, jump to their end and press "Skip".
-  let ytTimer = null;
-  function skipYouTubeAds() {
-    if (ytTimer || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
-    ytTimer = setInterval(() => {
-      const player = document.querySelector(".ad-showing, .ad-interrupting");
-      if (player) {
-        const v = player.querySelector("video");
-        if (v) {
-          v.muted = true;
-          if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
+  // Ads before and inside videos play in the site's own player (YouTube, ynet's Flowplayer with Google IMA, video.js,
+  // JW Player): mute them, jump to their end and press "Skip", so the real video starts.
+  const AD_VIDEO = "flowplayer-ad-ui video, .fp-ad-ui video, .ad-showing video, .ad-interrupting video, .vjs-ad-playing video, " +
+    ".jw-flag-ads video, [class*='ima-ad' i] video, [id*='ima-ad' i] video, [class*='ad-container' i] video, [class*='adContainer'] video";
+  const AD_SKIP = ".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytm-skip-ad-button, [id^='skip-button'] button, " +
+    ".fp-ad-skip, .videoAdUiSkipButton, .vjs-ad-skip, .jw-skip, [class*='skip-ad' i], [class*='ad-skip' i]";
+  let videoAdTimer = null;
+  function skipVideoAds() {
+    if (videoAdTimer) return;
+    videoAdTimer = setInterval(() => {
+      for (const v of document.querySelectorAll(AD_VIDEO)) {
+        if (v.classList.contains("fp-engine")) continue; // Flowplayer's own video (the real content)
+        v.muted = true;
+        if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.3) {
+          try { v.currentTime = v.duration - 0.1; } catch (_) {}
         }
       }
-      for (const b of document.querySelectorAll(".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, [id^='skip-button'] button, .ytm-skip-ad-button")) {
+      for (const b of document.querySelectorAll(AD_SKIP)) {
         try { b.click(); } catch (_) {}
       }
     }, 400);
   }
 
   function hideAds() {
-    skipYouTubeAds();
+    skipVideoAds();
     const n = hideAdsNow();
     // Ads keep loading while scrolling: keep hiding new ones on this page.
     if (!adsObserver) {
@@ -316,7 +320,7 @@
     return { hidden: n, total: adsHidden };
   }
   function showAds() {
-    if (ytTimer) { clearInterval(ytTimer); ytTimer = null; }
+    if (videoAdTimer) { clearInterval(videoAdTimer); videoAdTimer = null; }
     if (adsObserver) { adsObserver.disconnect(); adsObserver = null; }
     const list = document.querySelectorAll("[data-vplus-ad]");
     for (const e of list) { e.style.removeProperty("display"); delete e.dataset.vplusAd; }
