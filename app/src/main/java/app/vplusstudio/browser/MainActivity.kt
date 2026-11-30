@@ -637,6 +637,15 @@ class MainActivity : Activity() {
                 val uri = request.uri
                 val scheme = uri.substringBefore(':').lowercase()
                 if (scheme in WEB_SCHEMES) {
+                    // The desktop switch for Facebook videos is per tab: leaving Facebook returns the tab to mobile
+                    // (otherwise Gmail and other sites stayed in their desktop version in that tab).
+                    if (tab.desktopFallback && !prefs.desktopMode && !siteKey(uri).endsWith("facebook.com")) {
+                        tab.desktopFallback = false
+                        session.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                        session.settings.viewportMode = GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                        gecko.postDelayed({ session.loadUri(uri) }, 100)
+                        return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
+                    }
                     if (isAppUpsell(uri)) {
                         if (tab === current) showStatus("נשארים בדפדפן (פתיחת האפליקציה נחסמה)")
                         // A redirect to the "open the app" page would leave a blank tab: load the page Facebook
