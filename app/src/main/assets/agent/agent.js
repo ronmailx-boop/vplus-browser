@@ -215,16 +215,23 @@
   }
 
   // ---- Hide ads (only when the owner asks: menu "הסתר פרסומות בדף") ----
-  const AD_SELECTORS = [
+  // Ad networks: always ads, whatever they contain.
+  const AD_STRONG = [
     "ins.adsbygoogle", "[id^='div-gpt-ad']", "[id^='google_ads']", "[id^='gpt-']", "[data-google-query-id]",
     "iframe[src*='doubleclick.net']", "iframe[src*='googlesyndication']", "iframe[id^='google_ads_iframe']",
     "iframe[src*='amazon-adsystem']", "iframe[src*='criteo']", "iframe[src*='teads']", "iframe[src*='adnxs']",
-    "[id*='taboola' i]", "[class*='taboola' i]", "[id*='outbrain' i]", "[class*='outbrain' i]",
+    "[id*='taboola' i]", "[class*='taboola' i]", "[class*='trc_related_container']", "[class*='trc_rbox']",
+    "[id*='outbrain' i]", "[class*='outbrain' i]", "[data-widget-id][class*='ob-']", "a[href*='trc.taboola.com']",
+    "a[href*='paid.outbrain.com']", "[id^='browsi_']", "[class*='teads' i]"
+  ];
+  // Names that usually mean an ad: skipped when the element holds a lot of text (an article that has "ad" in a class).
+  const AD_WEAK = [
     "[class~='ad']", "[class~='ads']", "[class~='advert']", "[class~='advertisement']", "[class~='banner-ad']",
     "[class*='ad-container' i]", "[class*='ad-slot' i]", "[class*='adslot' i]", "[class*='adunit' i]",
     "[class*='adBox']", "[class*='AdBox']", "[class*='-ad-wrap']", "[id^='ad-']", "[id^='ad_']", "[id^='ads-']",
-    "[id^='ads_']", "[aria-label='advertisement' i]", "[aria-label='פרסומת']", "[data-ad]", "[data-ad-slot]",
-    "[data-testid*='ad-slot' i]", "[id*='dfp' i]", "[class*='dfp' i]", "[id*='commercial' i]", "[class*='commercial' i]"
+    "[id^='ads_']", "[id='ads']", "[aria-label='advertisement' i]", "[aria-label='פרסומת']", "[data-ad]", "[data-ad-slot]",
+    "[data-testid*='ad-slot' i]", "[id*='dfp' i]", "[class*='dfp' i]", "[id*='commercial' i]", "[class*='commercial' i]",
+    "[class*='sponsored' i]", "[id*='sponsored' i]"
   ];
   const AD_LABEL = /^(פרסומת|פרסום|ממומן|advertisement|ad|ads|sponsored|תוכן שיווקי|תוכן ממומן)$/i;
   let adsHidden = 0, adsObserver = null;
@@ -244,23 +251,33 @@
     }
     return top;
   }
+  const NOT_AD_INSIDE = "header, nav, h1, [role=banner], [role=navigation]";
   function hideAdsNow() {
     let n = 0;
-    for (const sel of AD_SELECTORS) {
-      let list;
-      try { list = document.querySelectorAll(sel); } catch (_) { continue; }
-      for (const e of list) {
-        if (e.dataset.vplusAd || e === document.body || e.closest("[data-vplus-ad]")) continue;
-        if (e.matches(NOT_AD) || e.querySelector(NOT_AD)) continue;
-        // Skip big content blocks that merely have "ad" in a class name (articles, page wrappers).
-        const t = (e.innerText || "").trim();
-        if (e.tagName !== "IFRAME" && e.tagName !== "INS" && t.length > 400) continue;
-        const box = adContainer(e);
-        box.dataset.vplusAd = "1";
-        box.style.setProperty("display", "none", "important");
-        n++;
+    const run = (sels, strong) => {
+      for (const sel of sels) {
+        let list;
+        try { list = document.querySelectorAll(sel); } catch (_) { continue; }
+        for (const e of list) {
+          if (e.dataset.vplusAd || e === document.body || e.closest("[data-vplus-ad]")) continue;
+          if (/^(STYLE|SCRIPT|LINK|META|NOSCRIPT)$/.test(e.tagName)) continue;
+          if (e.matches(NOT_AD) || e.querySelector(NOT_AD_INSIDE)) continue;
+          if (!strong) {
+            // Skip big content blocks that merely have "ad" in a class name (articles, page wrappers).
+            const t = (e.innerText || "").trim();
+            if (e.tagName !== "IFRAME" && e.tagName !== "INS" && t.length > 400) continue;
+          }
+          // A link to an ad network: hide its card, not just the link.
+          const target = e.tagName === "A" ? (e.closest("[class*='videoCube'], [class*='ob-dynamic-rec'], li, article") || e) : e;
+          const box = adContainer(target);
+          box.dataset.vplusAd = "1";
+          box.style.setProperty("display", "none", "important");
+          n++;
+        }
       }
-    }
+    };
+    run(AD_STRONG, true);
+    run(AD_WEAK, false);
     adsHidden += n;
     return n;
   }
