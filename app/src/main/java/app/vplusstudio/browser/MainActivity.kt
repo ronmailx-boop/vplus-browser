@@ -107,7 +107,7 @@ class MainActivity : Activity() {
         val runtime = (application as App).runtime
         val saved = prefs.tabUrls
         val urls = if (saved.isEmpty()) listOf(prefs.lastUrl) else saved
-        urls.forEach { u -> newTab(u, switch = false) }
+        urls.forEach { u -> newTab(u, switch = false).thumb = loadThumb(u) }
         switchTo(tabs[prefs.tabIndex.coerceIn(0, tabs.size - 1)])
         intent?.data?.let { newTab(it.toString()) }
 
@@ -164,6 +164,11 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         intent?.data?.let { newTab(it.toString()) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        captureThumb {}
     }
 
     override fun onResume() {
@@ -434,12 +439,32 @@ class MainActivity : Activity() {
                     val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, (bmp.height * scale).toInt().coerceAtLeast(1), true)
                     tab.thumb = android.graphics.Bitmap.createBitmap(scaled, 0, 0, w, h.coerceAtLeast(1))
                     if (scaled !== tab.thumb) scaled.recycle()
+                    saveThumb(tab)
                 }
                 then()
             }, { then() })
         } catch (e: Exception) {
             then()
         }
+    }
+
+    private fun thumbFile(url: String) =
+        java.io.File(java.io.File(cacheDir, "thumbs").apply { mkdirs() }, Integer.toHexString(url.hashCode()) + ".jpg")
+
+    /** Pictures are kept on disk by page address, so the grid still shows them after the app restarts. */
+    private fun saveThumb(tab: Tab) {
+        val b = tab.thumb ?: return
+        val url = tab.url.takeIf { it.startsWith("http") } ?: return
+        try {
+            thumbFile(url).outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, it) }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadThumb(url: String): android.graphics.Bitmap? = try {
+        thumbFile(url).takeIf { it.exists() }?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+    } catch (_: Exception) {
+        null
     }
 
     /** Tabs as a grid of page pictures (like Chrome): tap a card to open it, ✕ to close it. */
@@ -478,7 +503,7 @@ class MainActivity : Activity() {
                 }
                 setPadding(px(3), px(3), px(3), px(3))
                 clipToOutline = true
-                setOnClickListener { switchTo(t); dialog.dismiss() }
+                setOnClickListener { dialog.dismiss(); if (t !== active) switchTo(t) }
             }
             val head = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -636,6 +661,8 @@ class MainActivity : Activity() {
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 if (tab === current) progress.visibility = View.GONE
                 tab.bridge.onPageStop()
+                // Keep the tab's picture fresh: take it a moment after the page finished loading.
+                if (success) gecko.postDelayed({ if (tab === current) captureThumb {} }, 1500)
             }
         }
 
@@ -756,7 +783,7 @@ class MainActivity : Activity() {
         )
         AlertDialog.Builder(this).setTitle("Vplus Browser · גרסה " + appVersion).setItems(items) { _, which ->
             when (which) {
-                0 -> { newTab(Prefs.HOME); urlBar.requestFocus() }
+                0 -> captureThumb { newTab(Prefs.HOME); urlBar.requestFocus() }
                 1 -> showPairing()
                 2 -> {
                     prefs.remoteEnabled = !prefs.remoteEnabled
