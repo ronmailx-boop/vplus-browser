@@ -53,6 +53,8 @@ class MainActivity : Activity() {
         var canGoForward = false
         var opener: Tab? = null
         var desktopFallback = false
+        /** Small picture of the page for the tab grid (taken when the grid opens or the tab is left). */
+        var thumb: android.graphics.Bitmap? = null
     }
 
     val tabs = ArrayList<Tab>()
@@ -419,49 +421,111 @@ class MainActivity : Activity() {
         prefs.tabIndex = tabs.filter { it.url.startsWith("http") }.indexOf(current).coerceAtLeast(0)
     }
 
-    private fun showTabs() {
-        val dp = resources.displayMetrics.density
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+    /** Takes a small picture of the visible tab (top of the page, 3:4), then runs [then] on the UI thread. */
+    private fun captureThumb(then: () -> Unit) {
+        val tab = if (::current.isInitialized) current else return then()
+        if (gecko.session !== tab.session) return then()
+        try {
+            gecko.capturePixels().accept({ bmp ->
+                if (bmp != null && bmp.width > 0) {
+                    val w = 360
+                    val scale = w.toFloat() / bmp.width
+                    val h = (w * 4 / 3).coerceAtMost((bmp.height * scale).toInt())
+                    val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, (bmp.height * scale).toInt().coerceAtLeast(1), true)
+                    tab.thumb = android.graphics.Bitmap.createBitmap(scaled, 0, 0, w, h.coerceAtLeast(1))
+                    if (scaled !== tab.thumb) scaled.recycle()
+                }
+                then()
+            }, { then() })
+        } catch (e: Exception) {
+            then()
         }
-        val scroll = android.widget.ScrollView(this).apply { addView(list) }
+    }
+
+    /** Tabs as a grid of page pictures (like Chrome): tap a card to open it, ✕ to close it. */
+    private fun showTabs() = captureThumb { showTabGrid() }
+
+    private fun showTabGrid() {
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(8), px(4), px(8), px(4))
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(grid) }
         val dialog = AlertDialog.Builder(this)
             .setTitle("כרטיסיות (" + tabs.size + ")")
             .setView(scroll)
             .setPositiveButton("+ כרטיסייה חדשה") { _, _ -> newTab(Prefs.HOME); urlBar.requestFocus() }
             .setNegativeButton("סגור", null)
             .create()
-        for (t in tabs) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                minimumHeight = (52 * dp).toInt()
+        val blue = 0xFF1F3A5F.toInt()
+        var row: LinearLayout? = null
+        var currentCard: View? = null
+        tabs.forEachIndexed { i, t ->
+            if (i % 2 == 0) {
+                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                grid.addView(row)
             }
-            val label = TextView(this).apply {
-                text = (if (t === current) "● " else "") + t.title.ifEmpty { t.url.ifEmpty { "דף חדש" } }
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                textSize = 16f
-                setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 10 * dp
+                    setColor(0xFFF1F3F6.toInt())
+                    setStroke(if (t === current) px(3) else px(1), if (t === current) blue else 0xFFCCD2DA.toInt())
+                }
+                setPadding(px(3), px(3), px(3), px(3))
+                clipToOutline = true
                 setOnClickListener { switchTo(t); dialog.dismiss() }
             }
-            row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            val close = TextView(this).apply {
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            head.addView(TextView(this).apply {
+                text = t.title.ifEmpty { siteKey(t.url).ifEmpty { "דף חדש" } }
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                textSize = 13f
+                setTextColor(0xFF222222.toInt())
+                setPadding(px(6), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(TextView(this).apply {
                 text = "✕"
-                textSize = 18f
+                textSize = 16f
                 contentDescription = "סגור כרטיסייה"
-                setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
+                setPadding(px(10), px(6), px(8), px(6))
                 setOnClickListener {
                     closeTab(t)
                     dialog.dismiss()
-                    if (tabs.size > 1) showTabs()
+                    if (tabs.size > 1) showTabGrid()
                 }
+            })
+            card.addView(head)
+            val pic: View = t.thumb?.let { b ->
+                android.widget.ImageView(this).apply {
+                    setImageBitmap(b)
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    setBackgroundColor(0xFFFFFFFF.toInt())
+                }
+            } ?: TextView(this).apply {
+                // No picture yet (the tab was not shown since the app started): the site's first letter.
+                text = siteKey(t.url).take(1).uppercase().ifEmpty { "+" }
+                textSize = 40f
+                gravity = android.view.Gravity.CENTER
+                setTextColor(blue)
+                setBackgroundColor(0xFFFFFFFF.toInt())
             }
-            row.addView(close)
-            list.addView(row)
+            card.addView(pic, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(190)))
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            lp.setMargins(px(4), px(4), px(4), px(4))
+            row!!.addView(card, lp)
+            if (t === current) currentCard = card
         }
+        // An odd number of tabs: keep the last card half wide.
+        if (tabs.size % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(px(4), 0, px(4), 0) })
         dialog.show()
+        currentCard?.let { c -> scroll.post { scroll.scrollTo(0, ((c.parent as View).top - px(8)).coerceAtLeast(0)) } }
     }
 
     private fun setupDelegates(tab: Tab) {
