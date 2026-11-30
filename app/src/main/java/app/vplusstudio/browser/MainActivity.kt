@@ -227,14 +227,57 @@ class MainActivity : Activity() {
 
     /** Applies the current site's text size to the engine (cheap; called on page and tab changes). */
     fun applySiteTextSize() {
-        // The engine has one text size for all pages: while the Claude panel is open the panel's own size
-        // (100..150%) is used, so the conversation stays usable. The site's size comes back when it closes.
-        val s = if (claudePanelOpen) prefs.panelScale.coerceIn(1f, 1.5f) else textScale().coerceIn(1f, 2f)
+        // The engine has one text size for all pages and it always follows the current site. The Claude panel
+        // gets its own size through its page (pushPanelText), so opening or closing the panel never changes the
+        // page above it (changing it left zoomed-out pages like Gmail stuck at the wrong width).
+        val s = textScale().coerceIn(1f, 2f)
+        pushPanelText()
         if (s == appliedScale) return
         appliedScale = s
+        pushPanelText()
         val settings = (application as App).runtime.settings
         settings.setAutomaticFontSizeAdjustment(false)
         settings.setFontSizeFactor(s)
+        refitPage()
+    }
+
+    private var pushedPanelPct = -1
+
+    /** Sets the panel's text size relative to the engine's: claude.ai sizes everything in rem (root font size). */
+    private fun pushPanelText() {
+        val pb = claudeBridge ?: return
+        if (!pb.connected || appliedScale <= 0f) return
+        val pct = Math.round(prefs.panelScale.coerceIn(1f, 1.5f) / appliedScale * 100f)
+        if (pct == pushedPanelPct) return
+        pushedPanelPct = pct
+        scope.launch {
+            try {
+                pb.call("js", org.json.JSONObject().put("code", "document.documentElement.style.fontSize='" + pct + "%';1"), 5_000)
+            } catch (_: Exception) {
+                pushedPanelPct = -1
+            }
+        }
+    }
+
+    /**
+     * The text size changes the CSS pixel size, but Gecko keeps the old zoom of a zoomed-out page (Gmail's desktop
+     * site, Facebook), which then fills only part of the width. A width change makes it fit the page again, as after
+     * rotating the phone: narrow the page view by one pixel for a moment.
+     */
+    private fun refitPage() {
+        if (!::gecko.isInitialized) return
+        gecko.postDelayed({
+            val lp = gecko.layoutParams
+            val w = gecko.width
+            if (w <= 1) return@postDelayed
+            val old = lp.width
+            lp.width = w - 1
+            gecko.layoutParams = lp
+            gecko.postDelayed({
+                lp.width = old
+                gecko.layoutParams = lp
+            }, 200)
+        }, 300)
     }
 
     /** Sets the text size of the current site (1.0..2.0) and applies it right away. */
@@ -243,8 +286,7 @@ class MainActivity : Activity() {
         val key = siteKey()
         prefs.setSiteScale(key, s)
         applySiteTextSize()
-        if (announce) Toast.makeText(this, "גודל טקסט ב-" + key + ": " + Math.round(s * 100) + "%" +
-            (if (claudePanelOpen) " (יחול כשתסגור את השיחה)" else ""), Toast.LENGTH_SHORT).show()
+        if (announce) Toast.makeText(this, "גודל טקסט ב-" + key + ": " + Math.round(s * 100) + "%", Toast.LENGTH_SHORT).show()
     }
 
     private var pinchScale = 1f
@@ -298,7 +340,7 @@ class MainActivity : Activity() {
         attachPinch(findViewById(R.id.claudeGecko), 1.5f, { prefs.panelScale }, { v, announce -> setPanelTextSize(v, announce) })
     }
 
-    /** Text size while the Claude panel is open (100..150%); it also applies to the page above meanwhile. */
+    /** Text size of the Claude panel (100..150%); the page above keeps its own size. */
     fun setPanelTextSize(scale: Float, announce: Boolean) {
         val s = Math.round(scale.coerceIn(1f, 1.5f) * 10f) / 10f
         prefs.panelScale = s
@@ -922,6 +964,7 @@ class MainActivity : Activity() {
             }
             val pb = PageBridge(this)
             claudeBridge = pb
+            pb.onTopReady = { pushedPanelPct = -1; pushPanelText() }
             extension?.let { cs.webExtensionController.setMessageDelegate(it, pb, "browser") }
             cs.progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) = pb.onPageStart()
