@@ -281,7 +281,27 @@
     adsHidden += n;
     return n;
   }
+  // YouTube plays its ads inside the player: mute them, jump to their end and press "Skip".
+  let ytTimer = null;
+  function skipYouTubeAds() {
+    if (ytTimer || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
+    ytTimer = setInterval(() => {
+      const player = document.querySelector(".ad-showing, .ad-interrupting");
+      if (player) {
+        const v = player.querySelector("video");
+        if (v) {
+          v.muted = true;
+          if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
+        }
+      }
+      for (const b of document.querySelectorAll(".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, [id^='skip-button'] button, .ytm-skip-ad-button")) {
+        try { b.click(); } catch (_) {}
+      }
+    }, 400);
+  }
+
   function hideAds() {
+    skipYouTubeAds();
     const n = hideAdsNow();
     // Ads keep loading while scrolling: keep hiding new ones on this page.
     if (!adsObserver) {
@@ -296,6 +316,7 @@
     return { hidden: n, total: adsHidden };
   }
   function showAds() {
+    if (ytTimer) { clearInterval(ytTimer); ytTimer = null; }
     if (adsObserver) { adsObserver.disconnect(); adsObserver = null; }
     const list = document.querySelectorAll("[data-vplus-ad]");
     for (const e of list) { e.style.removeProperty("display"); delete e.dataset.vplusAd; }

@@ -105,6 +105,7 @@ class MainActivity : Activity() {
         tabCount.setOnClickListener { showTabs() }
 
         val runtime = (application as App).runtime
+        applyAdBlocking()
         val saved = prefs.tabUrls
         val urls = if (saved.isEmpty()) listOf(prefs.lastUrl) else saved
         urls.forEach { u -> newTab(u, switch = false).thumb = loadThumb(u) }
@@ -858,10 +859,21 @@ class MainActivity : Activity() {
         }.show()
     }
 
+    /**
+     * With ad hiding on, the engine also blocks requests to known ad servers (Firefox's tracking-protection ad list):
+     * that is what stops most ads before a video, which are not page elements but requests made by the player.
+     */
+    fun applyAdBlocking() {
+        val cb = (application as App).runtime.settings.contentBlocking
+        val base = org.mozilla.geckoview.ContentBlocking.AntiTracking.DEFAULT
+        cb.setAntiTracking(if (prefs.hideAds) base or org.mozilla.geckoview.ContentBlocking.AntiTracking.AD else base)
+    }
+
     /** Turns ad hiding on or off for every site and page (stays until the owner turns it off). */
     private fun hideAds() {
         val on = !prefs.hideAds
         prefs.hideAds = on
+        applyAdBlocking()
         scope.launch {
             var n = 0
             for (t in tabs.toList()) {
