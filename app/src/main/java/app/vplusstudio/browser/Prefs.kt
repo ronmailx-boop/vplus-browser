@@ -56,6 +56,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("desktop", false)
         set(v) = p.edit().putBoolean("desktop", v).apply()
 
+    /** Hide ads on every page until the owner turns it off (menu). */
+    var hideAds: Boolean
+        get() = p.getBoolean("hide_ads", false)
+        set(v) = p.edit().putBoolean("hide_ads", v).apply()
+
     var remoteEnabled: Boolean
         get() = p.getBoolean("remote", true)
         set(v) = p.edit().putBoolean("remote", v).apply()

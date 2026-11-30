@@ -215,16 +215,23 @@
   }
 
   // ---- Hide ads (only when the owner asks: menu "הסתר פרסומות בדף") ----
-  const AD_SELECTORS = [
+  // Ad networks: always ads, whatever they contain.
+  const AD_STRONG = [
     "ins.adsbygoogle", "[id^='div-gpt-ad']", "[id^='google_ads']", "[id^='gpt-']", "[data-google-query-id]",
     "iframe[src*='doubleclick.net']", "iframe[src*='googlesyndication']", "iframe[id^='google_ads_iframe']",
     "iframe[src*='amazon-adsystem']", "iframe[src*='criteo']", "iframe[src*='teads']", "iframe[src*='adnxs']",
-    "[id*='taboola' i]", "[class*='taboola' i]", "[id*='outbrain' i]", "[class*='outbrain' i]",
+    "[id*='taboola' i]", "[class*='taboola' i]", "[class*='trc_related_container']", "[class*='trc_rbox']",
+    "[id*='outbrain' i]", "[class*='outbrain' i]", "[data-widget-id][class*='ob-']", "a[href*='trc.taboola.com']",
+    "a[href*='paid.outbrain.com']", "[id^='browsi_']", "[class*='teads' i]"
+  ];
+  // Names that usually mean an ad: skipped when the element holds a lot of text (an article that has "ad" in a class).
+  const AD_WEAK = [
     "[class~='ad']", "[class~='ads']", "[class~='advert']", "[class~='advertisement']", "[class~='banner-ad']",
     "[class*='ad-container' i]", "[class*='ad-slot' i]", "[class*='adslot' i]", "[class*='adunit' i]",
     "[class*='adBox']", "[class*='AdBox']", "[class*='-ad-wrap']", "[id^='ad-']", "[id^='ad_']", "[id^='ads-']",
-    "[id^='ads_']", "[aria-label='advertisement' i]", "[aria-label='פרסומת']", "[data-ad]", "[data-ad-slot]",
-    "[data-testid*='ad-slot' i]", "[id*='dfp' i]", "[class*='dfp' i]", "[id*='commercial' i]", "[class*='commercial' i]"
+    "[id^='ads_']", "[id='ads']", "[aria-label='advertisement' i]", "[aria-label='פרסומת']", "[data-ad]", "[data-ad-slot]",
+    "[data-testid*='ad-slot' i]", "[id*='dfp' i]", "[class*='dfp' i]", "[id*='commercial' i]", "[class*='commercial' i]",
+    "[class*='sponsored' i]", "[id*='sponsored' i]"
   ];
   const AD_LABEL = /^(פרסומת|פרסום|ממומן|advertisement|ad|ads|sponsored|תוכן שיווקי|תוכן ממומן)$/i;
   let adsHidden = 0, adsObserver = null;
@@ -244,27 +251,61 @@
     }
     return top;
   }
+  const NOT_AD_INSIDE = "header, nav, h1, [role=banner], [role=navigation]";
   function hideAdsNow() {
     let n = 0;
-    for (const sel of AD_SELECTORS) {
-      let list;
-      try { list = document.querySelectorAll(sel); } catch (_) { continue; }
-      for (const e of list) {
-        if (e.dataset.vplusAd || e === document.body || e.closest("[data-vplus-ad]")) continue;
-        if (e.matches(NOT_AD) || e.querySelector(NOT_AD)) continue;
-        // Skip big content blocks that merely have "ad" in a class name (articles, page wrappers).
-        const t = (e.innerText || "").trim();
-        if (e.tagName !== "IFRAME" && e.tagName !== "INS" && t.length > 400) continue;
-        const box = adContainer(e);
-        box.dataset.vplusAd = "1";
-        box.style.setProperty("display", "none", "important");
-        n++;
+    const run = (sels, strong) => {
+      for (const sel of sels) {
+        let list;
+        try { list = document.querySelectorAll(sel); } catch (_) { continue; }
+        for (const e of list) {
+          if (e.dataset.vplusAd || e === document.body || e.closest("[data-vplus-ad]")) continue;
+          if (/^(STYLE|SCRIPT|LINK|META|NOSCRIPT)$/.test(e.tagName)) continue;
+          if (e.matches(NOT_AD) || e.querySelector(NOT_AD_INSIDE)) continue;
+          if (!strong) {
+            // Skip big content blocks that merely have "ad" in a class name (articles, page wrappers).
+            const t = (e.innerText || "").trim();
+            if (e.tagName !== "IFRAME" && e.tagName !== "INS" && t.length > 400) continue;
+          }
+          // A link to an ad network: hide its card, not just the link.
+          const target = e.tagName === "A" ? (e.closest("[class*='videoCube'], [class*='ob-dynamic-rec'], li, article") || e) : e;
+          const box = adContainer(target);
+          box.dataset.vplusAd = "1";
+          box.style.setProperty("display", "none", "important");
+          n++;
+        }
       }
-    }
+    };
+    run(AD_STRONG, true);
+    run(AD_WEAK, false);
     adsHidden += n;
     return n;
   }
+  // Ads before and inside videos play in the site's own player (YouTube, ynet's Flowplayer with Google IMA, video.js,
+  // JW Player): mute them, jump to their end and press "Skip", so the real video starts.
+  const AD_VIDEO = "flowplayer-ad-ui video, .fp-ad-ui video, .ad-showing video, .ad-interrupting video, .vjs-ad-playing video, " +
+    ".jw-flag-ads video, [class*='ima-ad' i] video, [id*='ima-ad' i] video, [class*='ad-container' i] video, [class*='adContainer'] video";
+  const AD_SKIP = ".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytm-skip-ad-button, [id^='skip-button'] button, " +
+    ".fp-ad-skip, .videoAdUiSkipButton, .vjs-ad-skip, .jw-skip, [class*='skip-ad' i], [class*='ad-skip' i]";
+  let videoAdTimer = null;
+  function skipVideoAds() {
+    if (videoAdTimer) return;
+    videoAdTimer = setInterval(() => {
+      for (const v of document.querySelectorAll(AD_VIDEO)) {
+        if (v.classList.contains("fp-engine")) continue; // Flowplayer's own video (the real content)
+        v.muted = true;
+        if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.3) {
+          try { v.currentTime = v.duration - 0.1; } catch (_) {}
+        }
+      }
+      for (const b of document.querySelectorAll(AD_SKIP)) {
+        try { b.click(); } catch (_) {}
+      }
+    }, 400);
+  }
+
   function hideAds() {
+    skipVideoAds();
     const n = hideAdsNow();
     // Ads keep loading while scrolling: keep hiding new ones on this page.
     if (!adsObserver) {
@@ -277,6 +318,14 @@
       adsObserver.observe(document.documentElement, { childList: true, subtree: true });
     }
     return { hidden: n, total: adsHidden };
+  }
+  function showAds() {
+    if (videoAdTimer) { clearInterval(videoAdTimer); videoAdTimer = null; }
+    if (adsObserver) { adsObserver.disconnect(); adsObserver = null; }
+    const list = document.querySelectorAll("[data-vplus-ad]");
+    for (const e of list) { e.style.removeProperty("display"); delete e.dataset.vplusAd; }
+    adsHidden = 0;
+    return { shown: list.length };
   }
 
   async function handle(m) {
@@ -298,6 +347,7 @@
         return { value: r === undefined ? null : JSON.parse(JSON.stringify(r)) };
       }
       case "hideads": return hideAds();
+      case "showads": return showAds();
       case "ping": return { url: location.href };
       default: throw new Error("unknown op " + m.op);
     }
