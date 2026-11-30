@@ -228,13 +228,18 @@
   ];
   const AD_LABEL = /^(פרסומת|פרסום|ממומן|advertisement|ad|ads|sponsored|תוכן שיווקי|תוכן ממומן)$/i;
   let adsHidden = 0, adsObserver = null;
+  // Parts of the page that are never ads: the site header, menus, headings, comments.
+  const NOT_AD = "header, nav, h1, [role=banner], [role=navigation], [class*=header i], [class*=talkback i], [class*=comment i], [id*=talkback i], [id*=comment i]";
   function adContainer(e) {
-    // Hide the whole empty box around the ad, not only the ad itself.
+    // Hide the empty box around the ad too (the space the site keeps for it): no text and no pictures besides the ad.
     let top = e;
     for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      if (p.matches(NOT_AD)) break;
       const t = (p.innerText || "").trim();
       if (t && !AD_LABEL.test(t)) break;
       if (p.getBoundingClientRect().height > innerHeight * 0.9) break;
+      // A picture or video next to the ad (a logo, an article photo) means the box holds real content.
+      if ([...p.querySelectorAll("img, svg, video, canvas, picture")].some(m => !top.contains(m))) break;
       top = p;
     }
     return top;
@@ -246,6 +251,7 @@
       try { list = document.querySelectorAll(sel); } catch (_) { continue; }
       for (const e of list) {
         if (e.dataset.vplusAd || e === document.body || e.closest("[data-vplus-ad]")) continue;
+        if (e.matches(NOT_AD) || e.querySelector(NOT_AD)) continue;
         // Skip big content blocks that merely have "ad" in a class name (articles, page wrappers).
         const t = (e.innerText || "").trim();
         if (e.tagName !== "IFRAME" && e.tagName !== "INS" && t.length > 400) continue;
