@@ -462,7 +462,9 @@ class MainActivity : Activity() {
         val blue = 0xFF1F3A5F.toInt()
         var row: LinearLayout? = null
         var currentCard: View? = null
+        val active = current
         tabs.forEachIndexed { i, t ->
+            val isActive = t === active
             if (i % 2 == 0) {
                 row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 grid.addView(row)
@@ -472,7 +474,7 @@ class MainActivity : Activity() {
                 background = android.graphics.drawable.GradientDrawable().apply {
                     cornerRadius = 10 * dp
                     setColor(0xFFF1F3F6.toInt())
-                    setStroke(if (t === current) px(3) else px(1), if (t === current) blue else 0xFFCCD2DA.toInt())
+                    setStroke(if (isActive) px(3) else px(1), if (isActive) blue else 0xFFCCD2DA.toInt())
                 }
                 setPadding(px(3), px(3), px(3), px(3))
                 clipToOutline = true
@@ -520,7 +522,7 @@ class MainActivity : Activity() {
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             lp.setMargins(px(4), px(4), px(4), px(4))
             row!!.addView(card, lp)
-            if (t === current) currentCard = card
+            if (isActive) currentCard = card
         }
         // An odd number of tabs: keep the last card half wide.
         if (tabs.size % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(px(4), 0, px(4), 0) })
