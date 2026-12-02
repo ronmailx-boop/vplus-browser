@@ -8,5 +8,6 @@
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
   // Bump PAIRING_EPOCH (and deploy) to forget the paired phone; the next phone that connects pairs again.
+  // Epoch 2: 02.12.2026, app reinstalled with the stable signing key.
   "vars": { "PAIRING_EPOCH": "2" }
 }
