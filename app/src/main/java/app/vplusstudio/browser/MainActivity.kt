@@ -826,6 +826,7 @@ class MainActivity : Activity() {
         val items = arrayOf(
             if (prefs.hideAds) "✓ פרסומות מוסתרות בכל האתרים (לביטול)" else "🚫 הסתר פרסומות בכל האתרים",
             "כרטיסייה חדשה",
+            "שיחה חדשה עם Claude",
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
@@ -840,21 +841,22 @@ class MainActivity : Activity() {
             when (which) {
                 0 -> hideAds()
                 1 -> captureThumb { newTab(Prefs.HOME); urlBar.requestFocus() }
-                2 -> showPairing()
-                3 -> {
+                2 -> newClaudeChat()
+                3 -> showPairing()
+                4 -> {
                     prefs.remoteEnabled = !prefs.remoteEnabled
                     if (prefs.remoteEnabled) relay.start() else relay.stop()
                 }
-                4 -> {
+                5 -> {
                     prefs.desktopMode = !prefs.desktopMode
                     applyDesktopMode()
                 }
-                5 -> chooseTextSize()
-                6 -> choosePanelTextSize()
-                7 -> showDownloads()
-                8 -> if (canGoForward) session.goForward()
-                9 -> session.loadUri(Prefs.HOME)
-                10 -> editRelayUrl()
+                6 -> chooseTextSize()
+                7 -> choosePanelTextSize()
+                8 -> showDownloads()
+                9 -> if (canGoForward) session.goForward()
+                10 -> session.loadUri(Prefs.HOME)
+                11 -> editRelayUrl()
             }
         }.show()
     }
@@ -951,6 +953,16 @@ class MainActivity : Activity() {
 
     val claudePanelOpen: Boolean
         get() = findViewById<View>(R.id.claudePanel).visibility == View.VISIBLE
+
+    /**
+     * Leaves the remembered conversation: the panel opens claude.ai/code (new session and the session list),
+     * and that becomes the panel's start page until another session is opened in it.
+     */
+    private fun newClaudeChat() {
+        prefs.claudeUrl = Prefs.CLAUDE_HOME
+        claudeSession?.loadUri(Prefs.CLAUDE_HOME) // a panel opened for the first time loads it by itself
+        if (findViewById<View>(R.id.claudePanel).visibility != View.VISIBLE) toggleClaudePanel()
+    }
 
     /** Shows the Claude Code conversation (claude.ai/code) in the lower half; the page stays in the upper half. */
     fun toggleClaudePanel() {
