@@ -47,7 +47,7 @@ class RelayClient(
     // "phone not connected"). Every 30 s ask the relay itself, with the same /status Claude uses;
     // two "no" answers in a row mean our socket is a ghost: drop it and reconnect.
     private var ghostChecks = 0
-    private val verify = object : Runnable {
+    private val verify: Runnable = object : Runnable {
         override fun run() {
             val w = ws ?: return
             val gen = generation
