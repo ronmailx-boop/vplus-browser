@@ -19,30 +19,20 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
-      # Sideload signing key: made once, then reused from the cache so the app can update in place.
-      - name: Restore signing key
-        id: keycache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/sideload-key
-          key: sideload-key-v1
-      - name: Create signing key (first run only)
-        if: steps.keycache.outputs.cache-hit != 'true'
+      # Sideload signing key from the repo secret SIDELOAD_KEY ("password:base64 of the PKCS12 keystore").
+      # Every build must use this one key, or Android refuses to update the installed app ("App not installed").
+      # (It used to live in the Actions cache, which is per branch and evicted after 7 idle days: two keys appeared.)
+      - name: Signing key
+        env:
+          SIDELOAD_KEY: ${{ secrets.SIDELOAD_KEY }}
         run: |
+          if [ -z "$SIDELOAD_KEY" ]; then echo "::error::Repo secret SIDELOAD_KEY is missing"; exit 1; fi
           mkdir -p ~/sideload-key
-          openssl rand -hex 24 > ~/sideload-key/password
-          keytool -genkeypair -keystore ~/sideload-key/sideload.jks -alias vplus -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Vplus Browser sideload" \
-            -storepass "$(cat ~/sideload-key/password)" -keypass "$(cat ~/sideload-key/password)"
-      - name: Save signing key
-        if: steps.keycache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/sideload-key
-          key: sideload-key-v1
+          printf '%s' "${SIDELOAD_KEY%%:*}" > ~/sideload-key/password
+          printf '%s' "${SIDELOAD_KEY#*:}" | base64 -d > ~/sideload-key/sideload.p12
       - name: Build release APK
         run: |
-          export KEYSTORE_PATH="$HOME/sideload-key/sideload.jks"
+          export KEYSTORE_PATH="$HOME/sideload-key/sideload.p12"
           export KEYSTORE_PASSWORD="$(cat ~/sideload-key/password)"
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
