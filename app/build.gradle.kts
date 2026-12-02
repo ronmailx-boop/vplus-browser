@@ -20,7 +20,9 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
-    // Sideload signing key: created once by CI and kept in the Actions cache (never committed).
+    // Sideload signing key: the repo secret SIDELOAD_KEY, decoded by CI (never committed).
+    // v2 + v3, like the 0.1.56 APK that was re-signed by hand with apksigner: an update signed only with v2
+    // was refused over it ("App not installed"), with the same certificate.
     val ks = System.getenv("KEYSTORE_PATH")
     signingConfigs {
         if (ks != null) create("sideload") {
@@ -28,6 +30,8 @@ android {
             storePassword = System.getenv("KEYSTORE_PASSWORD")
             keyAlias = "vplus"
             keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
