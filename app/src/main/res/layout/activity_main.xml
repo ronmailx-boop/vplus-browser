@@ -23,7 +23,7 @@
             android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="חזרה"
-            android:src="@android:drawable/ic_media_play" />
+            android:src="@drawable/ic_back" />
 
         <EditText
             android:id="@+id/urlBar"

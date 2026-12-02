@@ -43,6 +43,43 @@ class RelayClient(
         }
     }
 
+    // The bar used to say "connected" while the relay had no open socket from this phone (Claude saw
+    // "phone not connected"). Every 30 s ask the relay itself, with the same /status Claude uses;
+    // two "no" answers in a row mean our socket is a ghost: drop it and reconnect.
+    private var ghostChecks = 0
+    private val verify = object : Runnable {
+        override fun run() {
+            val w = ws ?: return
+            val gen = generation
+            val url = urlProvider().replaceFirst(Regex("^ws", RegexOption.IGNORE_CASE), "http")
+                .replace(Regex("/phone/?$"), "/status")
+            val req = Request.Builder().url(url).header("Authorization", "Bearer " + tokenProvider()).build()
+            client.newCall(req).enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    main.post { if (gen == generation) main.postDelayed(verify, 30_000) }
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: Response) {
+                    val connected = response.use {
+                        if (!it.isSuccessful) null
+                        else try { JSONObject(it.body?.string() ?: "").optBoolean("phoneConnected", true) }
+                        catch (e: Exception) { null }
+                    }
+                    main.post {
+                        if (gen != generation || ws !== w) return@post
+                        ghostChecks = if (connected == false) ghostChecks + 1 else 0
+                        if (ghostChecks >= 2) {
+                            ghostChecks = 0
+                            generation++
+                            w.cancel()
+                            retry("החיבור נפל")
+                        } else main.postDelayed(verify, if (connected == false) 5_000 else 30_000)
+                    }
+                }
+            })
+        }
+    }
+
     fun start() {
         if (wanted) return
         wanted = true
@@ -77,6 +114,9 @@ class RelayClient(
                     lastPong = System.currentTimeMillis()
                     main.removeCallbacks(heartbeat)
                     main.postDelayed(heartbeat, 15_000)
+                    ghostChecks = 0
+                    main.removeCallbacks(verify)
+                    main.postDelayed(verify, 10_000)
                     onState(State.CONNECTED, "")
                 }
             }
@@ -105,6 +145,7 @@ class RelayClient(
 
     private fun retry(why: String) {
         main.removeCallbacks(heartbeat)
+        main.removeCallbacks(verify)
         ws = null
         if (!wanted) return
         onState(State.ERROR, why)

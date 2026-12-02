@@ -201,9 +201,16 @@ class MainActivity : Activity() {
             claudePanelOpen -> toggleClaudePanel()
             canGoBack -> session.goBack()
             tabs.size > 1 -> closeTab(current)
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
+            // Nothing to go back to: do not leave the app on one press (it felt like a crash in an article).
+            System.currentTimeMillis() - backPressedAt < 2500 -> @Suppress("DEPRECATION") super.onBackPressed()
+            else -> {
+                backPressedAt = System.currentTimeMillis()
+                Toast.makeText(this, "אין דף קודם. לחץ שוב על חזרה כדי לצאת", Toast.LENGTH_SHORT).show()
+            }
         }
     }
+
+    private var backPressedAt = 0L
 
     private fun buildSettings(): GeckoSessionSettings {
         val b = GeckoSessionSettings.Builder()
