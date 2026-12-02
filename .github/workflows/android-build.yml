@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
-      # Sideload signing key from the repo secret SIDELOAD_KEY ("password:base64 of the PKCS12 keystore").
+      # Sideload signing key from the repo secret SIDELOAD_KEY ("password:base64 of the PKCS12 keystore", added 02.12.2026).
       # Every build must use this one key, or Android refuses to update the installed app ("App not installed").
       # (It used to live in the Actions cache, which is per branch and evicted after 7 idle days: two keys appeared.)
       - name: Signing key
