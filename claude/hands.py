@@ -22,6 +22,7 @@ Usage:  python3 hands.py <command> [args]
   tab-new [URL] | tab-switch N | tab-close N
   mode desktop|mobile          switch the site version (user agent + viewport) and reload
   textsize PERCENT             text size for the current site, 100..200 (each site remembers its own)
+  fit                          zoom the page out to the screen width (a page left zoomed in shows only part of it)
   hideads | showads            hide the ads on the current page (and new ones while it stays open) / show them again
   downloads                    files the browser downloaded (newest first)
   getdownload [N] [--out FILE] copy download N (default 0 = newest) here, up to 10 MB
@@ -198,6 +199,8 @@ def main(argv):
         return show(cmd(c.replace("-", "_"), index=int(args[0]), confirm=confirm or None))
     if c == "mode":
         return show(cmd("mode", mode=args[0]))
+    if c == "fit":
+        return show(cmd("fit"))
     if c in ("zoom", "textsize"):
         return show(cmd("textsize", percent=int(args[0])))
     if c in ("hideads", "showads"):

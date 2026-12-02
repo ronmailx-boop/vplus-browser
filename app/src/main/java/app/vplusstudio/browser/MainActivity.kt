@@ -281,6 +281,65 @@ class MainActivity : Activity() {
         }, 300)
     }
 
+    /**
+     * "Fit to screen width": zooms the page out until it fits the screen. A real pinch on the page changes the text
+     * size (attachPinch), so a page that Gecko left zoomed in (seen in YouTube Studio, desktop mode: only a third of
+     * the width visible) could not be zoomed out. This sends a synthetic two-finger pinch straight to Gecko's pan/zoom
+     * controller, past that listener; Gecko stops at its minimum zoom, which is the page width. Two gestures, in case
+     * one is not enough. A page that already fits does not change.
+     */
+    fun fitToWidth() {
+        if (!::gecko.isInitialized) return
+        val w = gecko.width.toFloat()
+        val h = gecko.height.toFloat()
+        if (w < 50f || h < 50f) return
+        val pzc = gecko.panZoomController
+        val cx = w / 2f
+        val cy = h / 2f
+        val steps = 10
+        val frame = 16L
+        fun ev(down: Long, time: Long, action: Int, d: Float, pointers: Int): android.view.MotionEvent {
+            val props = Array(pointers) { i ->
+                android.view.MotionEvent.PointerProperties().apply { id = i; toolType = android.view.MotionEvent.TOOL_TYPE_FINGER }
+            }
+            val coords = Array(pointers) { i ->
+                android.view.MotionEvent.PointerCoords().apply {
+                    x = if (i == 0) cx - d else cx + d; y = cy; pressure = 1f; size = 1f
+                }
+            }
+            return android.view.MotionEvent.obtain(down, time, action, pointers, props, coords, 0, 0, 1f, 1f, 0, 0,
+                android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        }
+        fun send(e: android.view.MotionEvent) {
+            try { pzc.onTouchEvent(e) } catch (_: Exception) {}
+            e.recycle()
+        }
+        fun gesture(startDelay: Long) {
+            val far = w * 0.42f
+            val near = w * 0.04f
+            val secondDown = android.view.MotionEvent.ACTION_POINTER_DOWN or (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+            val secondUp = android.view.MotionEvent.ACTION_POINTER_UP or (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+            gecko.postDelayed({
+                val t0 = android.os.SystemClock.uptimeMillis()
+                send(ev(t0, t0, android.view.MotionEvent.ACTION_DOWN, far, 1))
+                send(ev(t0, t0, secondDown, far, 2))
+                for (s in 1..steps) {
+                    gecko.postDelayed({
+                        val d = far + (near - far) * s / steps
+                        send(ev(t0, android.os.SystemClock.uptimeMillis(), android.view.MotionEvent.ACTION_MOVE, d, 2))
+                    }, s * frame)
+                }
+                gecko.postDelayed({
+                    val t = android.os.SystemClock.uptimeMillis()
+                    send(ev(t0, t, secondUp, near, 2))
+                    send(ev(t0, t, android.view.MotionEvent.ACTION_UP, near, 1))
+                }, (steps + 1) * frame)
+            }, startDelay)
+        }
+        gesture(0)
+        gesture((steps + 2) * frame + 250)
+    }
+
     /** Sets the text size of the current site (1.0..2.0) and applies it right away. */
     fun setSiteTextSize(scale: Float, announce: Boolean) {
         val s = (Math.round(scale.coerceIn(1f, 2f) * 10f) / 10f)
@@ -773,6 +832,8 @@ class MainActivity : Activity() {
             RelayClient.State.ERROR -> "Claude: לא מחובר" + (if (why.isNotEmpty()) " ($why)" else "") + ", מנסה שוב…"
         }
         agentStatus.text = text
+        relayConnected = state == RelayClient.State.CONNECTED
+        updateKeepScreenOn()
         agentBar.setBackgroundColor(
             when (state) {
                 RelayClient.State.CONNECTED -> 0xFF1F3A5F.toInt()
@@ -786,9 +847,21 @@ class MainActivity : Activity() {
         agentStatus.text = text
     }
 
+    private var claudeWorking = false
+    private var relayConnected = false
+
     /** Keep the screen on while Claude works, so Android does not pause the app mid-task. */
     fun setWorking(working: Boolean) {
-        if (working) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        claudeWorking = working
+        updateKeepScreenOn()
+    }
+
+    /**
+     * The screen stays on while the browser is connected to Claude (blue bar) or Claude is running a command:
+     * when the screen turns off, Android pauses the app and Claude loses the browser mid-task.
+     */
+    private fun updateKeepScreenOn() {
+        if (claudeWorking || relayConnected) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
@@ -830,6 +903,7 @@ class MainActivity : Activity() {
             "צימוד עם Claude Code (טוקן)",
             if (prefs.remoteEnabled) "כבה שליטה מרחוק" else "הפעל שליטה מרחוק",
             if (prefs.desktopMode) "מצב נייד" else "מצב מחשב (Desktop)",
+            "↔ התאם לרוחב המסך",
             "גודל טקסט באתר הזה: " + Math.round(textScale() * 100) + "%",
             "גודל טקסט בשיחה עם Claude: " + Math.round(prefs.panelScale * 100) + "%",
             "הורדות",
@@ -851,12 +925,13 @@ class MainActivity : Activity() {
                     prefs.desktopMode = !prefs.desktopMode
                     applyDesktopMode()
                 }
-                6 -> chooseTextSize()
-                7 -> choosePanelTextSize()
-                8 -> showDownloads()
-                9 -> if (canGoForward) session.goForward()
-                10 -> session.loadUri(Prefs.HOME)
-                11 -> editRelayUrl()
+                6 -> fitToWidth()
+                7 -> chooseTextSize()
+                8 -> choosePanelTextSize()
+                9 -> showDownloads()
+                10 -> if (canGoForward) session.goForward()
+                11 -> session.loadUri(Prefs.HOME)
+                12 -> editRelayUrl()
             }
         }.show()
     }

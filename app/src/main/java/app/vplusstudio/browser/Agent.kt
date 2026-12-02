@@ -278,6 +278,14 @@ class Agent(private val a: MainActivity) {
             info().put("mode", m)
         }
 
+        "fit" -> {
+            status("מתאים לרוחב המסך")
+            a.fitToWidth()
+            delay(1500)
+            val vp = "({layoutWidth:innerWidth,visibleWidth:Math.round(visualViewport.width),scale:visualViewport.scale})"
+            info().put("viewport", bridge.call("js", JSONObject().put("code", vp), 10_000))
+        }
+
         "zoom", "textsize" -> {
             val pct = c.getInt("percent").coerceIn(100, 200)
             a.setSiteTextSize(pct / 100f, announce = true)
