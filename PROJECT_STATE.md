@@ -1,9 +1,9 @@
 # PROJECT_STATE: Vplus Browser
 
 ## Current Focus
-**29.11.2026: גרסה מלאה עובדת ומותקנת אצל Ron.** הכול ממוזג ל-main; ה-Skill `vplus-browser` מעודכן ב-claude.ai ובהוראות הגלובליות.
-יכולות: גלישה (GeckoView, התחברות Google), כרטיסיות, מצב נייד/מחשב, גודל טקסט לכל אתר, הורדות והעלאות, iframes,
-פייסבוק נשאר בדפדפן, פאנל Claude (שורה כחולה) עם כפתור "שלח הצעה ↑", ושליטה מרחוק מכל סשן ("הדפדפן פתוח").
+**02.12.2026: מותקן אצל Ron 0.1.59, חתום במפתח הקבוע (Secret `SIDELOAD_KEY`, ‏v2+v3); עדכונים מהקישור "latest" מותקנים מעל.**
+אחרי ההסרה וההתקנה מחדש: הצימוד עם ה-relay חדש (PAIRING_EPOCH=2), ההתחברויות באתרים נמחקו (Ron יתחבר מחדש כשיצטרך).
+חדש: תפריט ⋮ ← "שיחה חדשה עם Claude". הכול ממוזג ל-main.
 **הצעד הבא:** משימות אמיתיות דרך הדפדפן (Play Console, YouTube Studio, Google Cloud). אין פיצ'רים פתוחים.
 לקחים: Cloudflare חוסם User-Agent של Python-urllib; pings של OkHttp לא נענים ב-DO עם hibernation (heartbeat טקסטואלי);
 אנדרואיד הורג את תהליך התוכן של Gecko ברקע (onKill/onCrash -> recover); גודל הטקסט הוא הגדרה אחת לכל המנוע;
