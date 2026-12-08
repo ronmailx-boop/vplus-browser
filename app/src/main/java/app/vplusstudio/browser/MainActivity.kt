@@ -175,6 +175,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         session.setActive(true)
+        // The Claude panel has its own session: without this it stays inactive after the app returns from the
+        // background (e.g. after switching to another app) and the panel shows a black area.
+        wakeClaudePanel()
         // After the app was in the background the old socket may be dead without OkHttp knowing yet:
         // always reconnect so the status bar never shows a stale "connected".
         if (prefs.remoteEnabled) relay.restart()
@@ -1040,7 +1043,24 @@ class MainActivity : Activity() {
         }
         panel.visibility = View.VISIBLE
         label.text = "שיחה ▼"
+        wakeClaudePanel()
         applySiteTextSize()
+    }
+
+    /**
+     * Makes the panel draw again: reopens its session if Gecko closed it, marks it active and re-attaches it to
+     * the view so the surface gets a fresh frame (a hidden or backgrounded GeckoView can come back black).
+     */
+    private fun wakeClaudePanel() {
+        val cs = claudeSession ?: return
+        if (!claudePanelOpen) return
+        if (!cs.isOpen) {
+            cs.open((application as App).runtime)
+            cs.loadUri(prefs.claudeUrl)
+        }
+        cs.setActive(true)
+        val view = findViewById<GeckoView>(R.id.claudeGecko)
+        if (view.session !== cs) view.setSession(cs)
     }
 
     // ---- downloads ----
